@@ -1,0 +1,18 @@
+# Configuración personal que escribe el setup junto a setup.mjs: es de cada persona, no del repositorio
+skill/bt/bt.config.json
+
+# Dependencias y temporales
+node_modules/
+*.log
+tmp/
+.tmp/
+
+# Basura de sistemas operativos y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Lista local de palabras privadas para la prueba de privacidad: nunca se versiona
+pruebas/.privado.local.txt
