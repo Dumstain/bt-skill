@@ -56,8 +56,9 @@ const leer = (...partes) => fs.readFileSync(path.join(...partes), 'utf8');
 // Archivos de la plantilla que llevan el nombre (marcadores): son los únicos que --renombrar puede tocar.
 const ARCHIVOS_CON_NOMBRE = archivos(path.join(SKILL_BT, 'plantilla'))
   .filter((r) => r !== 'skill/SKILL.md' && /{{(NOMBRE|SLUG|RUTA)}}/.test(leer(SKILL_BT, 'plantilla', ...r.split('/'))));
+const sinCR = (texto) => texto.replace(/\r\n/g, '\n'); // en Windows, Git pudo bajar los archivos con el otro fin de renglón
 const frontmatter = (texto) => {
-  const m = texto.match(/^---\n([\s\S]*?)\n---\n/);
+  const m = sinCR(texto).match(/^---\n([\s\S]*?)\n---\n/);
   assert.ok(m, 'la skill debe empezar con un encabezado ---');
   const campos = {};
   for (const linea of m[1].split('\n')) {
@@ -667,7 +668,7 @@ test('no escribe nada fuera de la base, de skills y de su propia carpeta', () =>
 test('al terminar el setup la skill de arranque queda con una descripción corta que solo sirve para configurar', () => {
   const env = entorno();
   const larga = leer(env.skillBt, 'SKILL.md');
-  const cuerpoAntes = larga.replace(/^---\n[\s\S]*?\n---\n/, '');
+  const cuerpoAntes = sinCR(larga).replace(/^---\n[\s\S]*?\n---\n/, '');
   assert.equal(crear(env, 'Atlas', ['--simular']).codigo, 0);
   assert.equal(leer(env.skillBt, 'SKILL.md'), larga, '--simular no toca la skill de arranque');
   const r = crear(env, 'Atlas');
@@ -681,7 +682,7 @@ test('al terminar el setup la skill de arranque queda con una descripción corta
   assert.match(desc, /SOLO para configurar, renombrar o mover/);
   assert.match(desc, /configura mi BT/);
   assert.doesNotMatch(desc, /empezar o retomar|repartir trabajo|retrospectiva|ahorro de tokens|gasto/i, 'sin los disparadores del trabajo diario');
-  assert.equal(corta.replace(/^---\n[\s\S]*?\n---\n/, ''), cuerpoAntes, 'el cuerpo no cambia');
+  assert.equal(sinCR(corta).replace(/^---\n[\s\S]*?\n---\n/, ''), cuerpoAntes, 'el cuerpo no cambia');
   // --renombrar la deja igual de corta; si vuelve la larga (se actualizó la carpeta), --reducir la recorta de nuevo
   assert.equal(correr(env, ['--renombrar', '--nombre', 'Zafiro', '--skills', env.skills]).codigo, 0);
   assert.equal(leer(env.skillBt, 'SKILL.md'), corta);

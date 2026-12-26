@@ -1,0 +1,3 @@
+# Todos bajan los archivos idénticos, también en Windows, donde Git suele cambiarles el fin de renglón
+* text=auto eol=lf
+*.png binary
