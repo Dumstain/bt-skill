@@ -1,14 +1,14 @@
 // Pruebas del setup de BT. Se corren con: node --test pruebas/setup.test.mjs
 // Todo ocurre en carpetas temporales del sistema; el setup siempre recibe --skills con una carpeta temporal,
 // y se corre desde una copia de skill/bt para que bt.config.json no caiga dentro del repositorio.
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { execFile, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL_BT = path.join(REPO, 'skill', 'bt');
@@ -672,7 +672,7 @@ test('al terminar el setup la skill de arranque queda con una descripción corta
   assert.equal(leer(env.skillBt, 'SKILL.md'), larga, '--simular no toca la skill de arranque');
   const r = crear(env, 'Atlas');
   assert.equal(r.codigo, 0, r.salida);
-  assert.match(r.salida, /descripción corta/);
+  assert.match(r.salida, /descripción corta.*o ponerla al día/);
   const corta = leer(env.skillBt, 'SKILL.md');
   const fm = frontmatter(corta);
   assert.equal(fm.name, 'bt');
@@ -699,6 +699,491 @@ test('--reducir sin una base creada se detiene y no toca la skill de arranque', 
   const r = correr(env, ['--reducir']);
   assert.equal(r.codigo, 1, r.salida);
   assert.equal(leer(env.skillBt, 'SKILL.md'), antes);
+});
+
+// ---------------------------------------------------------------- la biblioteca y --actualizar
+
+// Como correr(), pero sin esperar: estas pruebas no dependen entre sí y van a la vez.
+const nodo = (archivo, args) => new Promise((listo) => {
+  execFile(process.execPath, [archivo, ...args], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TZ: 'UTC' } }, (e, so, se) => listo({ codigo: e ? e.code : 0, salida: so + se }));
+});
+const DESTILAR = path.join(SKILL_BT, 'plantilla', 'biblioteca', 'destilar');
+
+// Una base como la que dejaba la 1.0: sin biblioteca, con la skill de entonces y con cosas escritas por la persona.
+async function baseDeLa10() {
+  const env = entorno();
+  const r = await nodo(env.setup, ['--nombre', 'Atlas', '--carpeta', env.carpetaBase, '--skills', env.skills]);
+  assert.equal(r.codigo, 0, r.salida);
+  fs.rmSync(path.join(env.carpetaBase, 'biblioteca'), { recursive: true });
+  const indice = path.join(env.carpetaBase, 'INDICE.md');
+  fs.writeFileSync(indice, leer(indice).split('\n').filter((l) => !l.includes('biblioteca')).join('\r\n'));
+  fs.appendFileSync(path.join(env.carpetaBase, 'reglas', 'ciberseguridad.md'), '\n- Regla propia.\n');
+  fs.writeFileSync(path.join(env.carpetaBase, 'metricas', 'tareas.jsonl'), '{"dato":"mio"}\n');
+  const valores = { NOMBRE: 'Atlas', SLUG: 'atlas', RUTA: env.carpetaBase };
+  const vieja = leer(SKILL_BT, 'anteriores', 'skill-1.0.0.md').replace(/\r\n/g, '\n').split('\n---\n');
+  const poner = (t, v) => t.replace(/\{\{(\w+)\}\}/g, (_, k) => v[k]);
+  const texto = [poner(vieja[0], { ...valores, RUTA: valores.RUTA.replace(/\\/g, '\\\\') }), poner(vieja.slice(1).join('\n---\n'), valores)].join('\n---\n');
+  env.fuente = path.join(env.carpetaBase, 'skill', 'atlas', 'SKILL.md');
+  env.instalada = path.join(env.skills, 'atlas', 'SKILL.md');
+  fs.writeFileSync(env.fuente, texto);
+  fs.writeFileSync(env.instalada, texto);
+  // Un candado viejo inventado: su huella se agrega a la copia del setup, para no guardar aquí el que tenía fallas.
+  const candadoViejo = '# candado de antes\n';
+  const suHuella = crypto.createHash('sha256').update(candadoViejo).digest('hex');
+  fs.writeFileSync(env.setup, leer(env.setup).replace("'herramientas/candado.ps1': [", (t) => `${t}'${suHuella}', `));
+  env.candado = path.join(env.carpetaBase, 'herramientas', 'candado.ps1');
+  fs.writeFileSync(env.candado, candadoViejo.replace('\n', '\r\n'));
+  env.configs = [path.join(env.carpetaBase, 'bt.config.json'), path.join(env.skillBt, 'bt.config.json')];
+  for (const f of env.configs) fs.writeFileSync(f, leer(f).replace(/"version": ".*"/, '"version": "1.0.0"'));
+  env.actualizar = (...extra) => nodo(env.setup, ['--actualizar', '--skills', env.skills, ...extra]);
+  env.todo = () => ({ base: huella(env.carpetaBase), skills: huella(env.skills), setup: huella(env.skillBt) });
+  return env;
+}
+
+describe('la biblioteca', { concurrency: true }, () => {
+  test('la base nueva trae la biblioteca, con una sola skill: destilar', async () => {
+    const env = entorno();
+    const r = await nodo(env.setup, ['--nombre', 'Atlas', '--carpeta', env.carpetaBase, '--skills', env.skills]);
+    assert.equal(r.codigo, 0, r.salida);
+    assert.deepEqual(archivos(path.join(env.carpetaBase, 'biblioteca')), ['LEEME.md', 'destilar/SKILL.md', 'destilar/recursos/hilos.mjs', 'destilar/recursos/palabras.mjs']);
+    for (const f of ['BRIEFING.md', 'INDICE.md', 'README.md', 'skill/atlas/SKILL.md', 'plantillas/curacion.md', 'plantillas/retrospectiva.md', 'buzon/PLANTILLA.md']) {
+      assert.match(leer(env.carpetaBase, ...f.split('/')), /biblioteca/, f + ' debe hablar de la biblioteca');
+    }
+    assert.ok(leer(env.carpetaBase, 'BRIEFING.md').split('\n').length <= 50, 'BRIEFING.md no pasa de una página');
+  });
+
+  test('destilar tiene la forma obligatoria y no pasa de sus límites', () => {
+    const texto = leer(DESTILAR, 'SKILL.md').replace(/\r\n/g, '\n');
+    const lineas = texto.split('\n');
+    assert.deepEqual([lineas[0], lineas[1], lineas[3]], ['---', 'name: destilar', '---']);
+    assert.match(lineas[2], /^description: [\p{L}\p{N}]/u);
+    const descripcion = lineas[2].slice('description: '.length);
+    assert.ok(!descripcion.includes(': ') && !descripcion.includes(' #'), 'la descripción rompería el encabezado');
+    assert.doesNotMatch(texto, /\$\d|\$ARGUMENTS|\$\{|!`/, 'nada que se corra o cambie al cargarla');
+    assert.ok(texto.length <= 9000, 'tiene ' + texto.length + ' letras');
+    assert.ok(lineas.length <= 150, 'tiene ' + lineas.length + ' renglones');
+    assert.deepEqual(fs.readdirSync(DESTILAR).sort(), ['SKILL.md', 'recursos']);
+    const formato = leer(DESTILAR, '..', 'LEEME.md');
+    assert.doesNotMatch(texto + formato, /panel de BT/, 'aquí no viene ningún panel');
+    assert.ok(fs.readdirSync(path.join(DESTILAR, 'recursos'), { withFileTypes: true }).every((e) => e.isFile()));
+    for (const [, r] of texto.matchAll(/`(?:node )?(recursos\/[\w.-]+)/g)) assert.ok(fs.existsSync(path.join(DESTILAR, r)), 'no existe ' + r);
+  });
+
+  test('--actualizar agrega a una base de la 1.0 lo que le falta y no toca lo que ya había', async () => {
+    const env = await baseDeLa10();
+    const antes = env.todo();
+    const r = await env.actualizar();
+    assert.equal(r.codigo, 0, r.salida);
+    const despues = env.todo();
+    const nuevos = Object.keys(despues.base).filter((f) => !(f in antes.base));
+    assert.deepEqual(nuevos.sort(), archivos(path.join(SKILL_BT, 'plantilla', 'biblioteca')).map((f) => 'biblioteca/' + f).sort());
+    // Solo se pone al día lo de la 1.0 que la persona no cambió: su skill, el candado y el número de versión.
+    assert.deepEqual(Object.keys(antes.base).filter((f) => antes.base[f] !== despues.base[f]).sort(), ['bt.config.json', 'herramientas/candado.ps1', 'skill/atlas/SKILL.md']);
+    assert.equal(leer(env.candado), leer(SKILL_BT, 'plantilla', 'herramientas', 'candado.ps1').replace(/\r\n/g, '\n'));
+    assert.match(leer(env.instalada), /biblioteca\//);
+    assert.equal(leer(env.instalada), leer(env.fuente));
+    assert.deepEqual(archivos(env.skills), ['atlas/SKILL.md']);
+    assert.match(r.salida, /INDICE\.md: \d+/, 'dice qué archivo suyo trae texto nuevo');
+    assert.doesNotMatch(r.salida, /ciberseguridad\.md|tareas\.jsonl/, 'lo que la persona solo agregó no se señala');
+    const otra = await env.actualizar();
+    assert.equal(otra.codigo, 0, otra.salida);
+    assert.deepEqual(env.todo(), despues, 'la segunda vez no cambia nada');
+  });
+
+  test('--actualizar con --simular dice qué haría y no escribe', async () => {
+    const env = await baseDeLa10();
+    const antes = env.todo();
+    const r = await env.actualizar('--simular');
+    assert.equal(r.codigo, 0, r.salida);
+    assert.ok(r.salida.includes('biblioteca/destilar/SKILL.md'), r.salida);
+    assert.match(r.salida, /No escribí nada/);
+    assert.deepEqual(env.todo(), antes);
+  });
+
+  test('--actualizar no pisa una skill con cambios propios: deja la nueva al lado, una sola vez', async () => {
+    const env = await baseDeLa10();
+    const mia = leer(env.instalada) + '\nMi nota personal.\n';
+    fs.writeFileSync(env.instalada, mia);
+    const r = await env.actualizar();
+    assert.equal(r.codigo, 0, r.salida);
+    assert.match(r.salida, /tiene cambios tuyos[^]*Pídele a Claude que pase tus cambios a la nueva; mientras tanto sigues usando la de antes/);
+    assert.equal(leer(env.instalada), mia);
+    assert.match(leer(env.instalada + '.nuevo'), /biblioteca\//);
+    const despues = env.todo();
+    assert.equal((await env.actualizar()).codigo, 0);
+    assert.deepEqual(env.todo(), despues);
+    // Y si la persona escribió en esa copia, tampoco se pisa
+    fs.appendFileSync(env.instalada + '.nuevo', 'También mío.\n');
+    assert.equal((await env.actualizar()).codigo, 0);
+    assert.match(leer(env.instalada + '.nuevo'), /También mío/);
+    assert.ok(fs.existsSync(env.instalada + '.nuevo-2'));
+  });
+
+  test('--actualizar deja la versión nueva en las dos configuraciones, con lo demás igual, y lo anuncia', async () => {
+    const env = await baseDeLa10();
+    const antes = env.configs.map((f) => JSON.parse(leer(f)));
+    const simulada = await env.actualizar('--simular');
+    for (const que of ['de la base', 'junto al setup']) assert.ok(simulada.salida.includes(`escribo bt.config.json ${que}: la versión, 1.0.0 -> 1.1.0`), simulada.salida);
+    assert.equal((await env.actualizar()).codigo, 0);
+    env.configs.forEach((f, i) => assert.deepEqual(JSON.parse(leer(f)), { ...antes[i], version: '1.1.0' }));
+  });
+
+  test('--actualizar reconoce la skill que nadie cambió aunque tenga fin de renglón de Windows', async () => {
+    const env = await baseDeLa10();
+    for (const f of [env.fuente, env.instalada]) fs.writeFileSync(f, leer(f).replace(/\n/g, '\r\n'));
+    const r = await env.actualizar();
+    assert.equal(r.codigo, 0, r.salida);
+    assert.doesNotMatch(r.salida, /tiene cambios tuyos/);
+    for (const f of [env.fuente, env.instalada]) assert.match(leer(f), /biblioteca\//);
+    assert.deepEqual(archivos(env.skills), ['atlas/SKILL.md']);
+    // La de hoy, pasada a ese fin de renglón, ya está al día: no se vuelve a escribir
+    fs.writeFileSync(env.fuente, leer(env.fuente).replace(/\n/g, '\r\n'));
+    const antes = env.todo();
+    assert.match((await env.actualizar()).salida, /no había nada que escribir/);
+    assert.deepEqual(env.todo(), antes);
+  });
+
+  test('--actualizar avisa si no encuentra la skill instalada, también al simular', async () => {
+    const env = await baseDeLa10();
+    const otra = path.join(env.raiz, 'otras-skills');
+    for (const extra of [['--simular'], []]) {
+      const r = await nodo(env.setup, ['--actualizar', '--skills', otra, ...extra]);
+      assert.equal(r.codigo, 0, r.salida);
+      assert.ok(r.salida.includes(`No encontré tu skill «atlas» en ${otra}; la agrego ahí. Si usas otra carpeta de skills, detente y repite con --skills`), r.salida);
+    }
+    assert.doesNotMatch((await env.actualizar()).salida, /No encontré tu skill/);
+  });
+
+  test('una carpeta donde va un archivo, o al revés, se dice con su ruta y no se escribe nada', async () => {
+    const casos = [
+      [(e) => path.join(e.carpetaBase, 'PALETA.md'), 'carpeta'], [(e) => e.instalada, 'carpeta'], [(e) => e.fuente, 'carpeta'],
+      [(e) => path.join(e.carpetaBase, 'biblioteca'), 'archivo'],
+    ];
+    for (const [ruta, que] of casos) {
+      const env = await baseDeLa10();
+      const estorbo = ruta(env);
+      fs.rmSync(estorbo, { recursive: true, force: true });
+      if (que === 'carpeta') fs.mkdirSync(estorbo); else fs.writeFileSync(estorbo, 'mío');
+      const antes = env.todo();
+      const r = await env.actualizar();
+      assert.equal(r.codigo, 1, r.salida);
+      assert.ok(r.salida.includes(`${estorbo} es un${que === 'carpeta' ? 'a carpeta y ahí va un archivo' : ' archivo y ahí va una carpeta'}. No toqué nada`), r.salida);
+      assert.deepEqual(env.todo(), antes);
+    }
+    // También la copia que se deja al lado
+    const env = await baseDeLa10();
+    fs.appendFileSync(env.instalada, 'Mi nota.\n');
+    fs.mkdirSync(env.instalada + '.nuevo');
+    const antes = env.todo();
+    const r = await env.actualizar();
+    assert.ok(r.salida.includes(`${env.instalada}.nuevo es una carpeta`), r.salida);
+    assert.deepEqual(env.todo(), antes);
+  });
+
+  test('si la carpeta de skills, o una de arriba, es un archivo, se dice y no se escribe nada', async () => {
+    const [nueva, vieja] = [entorno(), await baseDeLa10()];
+    for (const [env, orden] of [[nueva, ['--nombre', 'Atlas', '--carpeta', nueva.carpetaBase]], [vieja, ['--actualizar']]]) {
+      const estorbo = path.join(env.raiz, 'S.md');
+      fs.writeFileSync(estorbo, 'mío');
+      const antes = huella(env.raiz);
+      for (const skills of [estorbo, path.join(estorbo, 'skills')]) {
+        const r = await nodo(env.setup, [...orden, '--skills', skills]);
+        assert.equal(r.codigo, 1, r.salida);
+        assert.ok(r.salida.includes(`${estorbo} es un archivo y ahí va una carpeta. No toqué nada`), r.salida);
+        assert.deepEqual(huella(env.raiz), antes);
+      }
+    }
+  });
+
+  test('una carpeta que quedó a medias se dice cómo resolverla, sin mandar a una orden que no sirve', async () => {
+    const env = entorno();
+    fs.mkdirSync(env.carpetaBase);
+    fs.writeFileSync(path.join(env.carpetaBase, 'INDICE.md'), 'a medias');
+    const r = await nodo(env.setup, ['--nombre', 'Atlas', '--carpeta', env.carpetaBase, '--skills', env.skills]);
+    assert.equal(r.codigo, 1, r.salida);
+    assert.match(r.salida, /intento que falló a la mitad, bórrala tú[^]*--renombrar con el setup que la creó/);
+  });
+
+  test('un archivo que la persona dejó de solo lectura no se cambia', async (t) => {
+    const env = await baseDeLa10();
+    const antes = leer(env.instalada);
+    fs.chmodSync(env.instalada, 0o444);
+    try {
+      try { fs.accessSync(env.instalada, fs.constants.W_OK); return t.skip('esta cuenta escribe aunque no tenga permiso'); } catch { /* así debe ser */ }
+      const r = await env.actualizar();
+      assert.equal(r.codigo, 1, r.salida);
+      assert.equal(leer(env.instalada), antes);
+    } finally { fs.chmodSync(env.instalada, 0o644); }
+  });
+
+  test('si se corta a la mitad de un archivo, el que había queda entero y al repetir termina bien', async () => {
+    const env = await baseDeLa10();
+    const corte = path.join(env.raiz, 'corte.mjs');
+    // Un disco que se llena: escribe un pedazo de cada SKILL.md y falla
+    fs.writeFileSync(corte, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+      const de = fs.writeFileSync;
+      fs.writeFileSync = (f, t, ...x) => { if (!String(t).startsWith('---\\nname: atlas')) return de(f, t, ...x); de(f, String(t).slice(0, 500), ...x); throw Object.assign(new Error('disco lleno'), { code: 'ENOSPC' }); };
+      syncBuiltinESMExports();`);
+    const vieja = leer(env.fuente);
+    const r = await nodo('--import', [pathToFileURL(corte).href, env.setup, '--actualizar', '--skills', env.skills]);
+    assert.equal(r.codigo, 1, r.salida);
+    assert.match(r.salida, /disco lleno/);
+    assert.equal(leer(env.fuente), vieja);
+    assert.deepEqual(archivos(env.raiz).filter((f) => f.endsWith('.tmp')), [], 'no deja su temporal');
+    const otra = await env.actualizar();
+    assert.equal(otra.codigo, 0, otra.salida);
+    assert.doesNotMatch(otra.salida, /tiene cambios tuyos/);
+    assert.match(leer(env.fuente), /biblioteca\//);
+  });
+
+  test('si solo la skill instalada no se deja escribir, dice que lo demás quedó y cómo seguir con el candado nuevo', async (t) => {
+    const permisos = (ruta, cerrar) => (process.platform === 'win32'
+      ? spawnSync('icacls', [ruta, ...(cerrar ? ['/inheritance:r', '/grant:r', '*S-1-1-0:(OI)(CI)RX'] : ['/reset', '/T'])])
+      : fs.chmodSync(ruta, cerrar ? 0o555 : 0o755));
+    for (const orden of [['--actualizar'], ['--renombrar', '--nombre', 'Atlas Mayor', '--slug', 'atlas']]) {
+      const env = await baseDeLa10();
+      const cerrada = path.dirname(env.instalada);
+      const correrla = () => nodo(env.setup, [...orden, '--skills', env.skills]);
+      permisos(cerrada, true);
+      try {
+        try { fs.writeFileSync(path.join(cerrada, 'x'), ''); return t.skip('esta cuenta escribe aunque no tenga permiso'); } catch { /* así debe ser */ }
+        const r = await correrla();
+        assert.equal(r.codigo, 1, r.salida);
+        assert.match(r.salida, /Lo que va en tu base ya quedó\. Solo faltó tu skill instalada/);
+        if (orden[0] === '--actualizar') {
+          assert.match(r.salida, /El candado nuevo, que sí la abre, ya está en tu base[^]*1\. Corre otra vez Abrir[^]*2\. Repite este mismo comando[^]*3\. Al final, corre Cerrar/);
+          assert.equal(leer(env.candado), leer(SKILL_BT, 'plantilla', 'herramientas', 'candado.ps1').replace(/\r\n/g, '\n'));
+          assert.match(leer(env.configs[0]), /1\.0\.0/, 'todavía no terminó');
+        } else assert.match(r.salida, /Si no lo has cambiado, corre --actualizar[^]*Si lo cambiaste tú, no lo piso[^]*1\. Pídele a Claude[^]*2\. Corre Abrir[^]*3\. Al final, corre Cerrar/);
+      } finally { permisos(cerrada, false); }
+      const otra = await correrla();
+      assert.equal(otra.codigo, 0, otra.salida);
+      assert.equal(leer(env.instalada), leer(env.fuente));
+      assert.match(leer(env.configs[0]), /1\.1\.0/);
+    }
+  });
+
+  test('--actualizar no pisa un candado con cambios propios, y dice que el nuevo corrige fallas', async () => {
+    const env = await baseDeLa10();
+    fs.appendFileSync(env.candado, '# mío\n');
+    const mio = leer(env.candado);
+    const r = await env.actualizar();
+    assert.equal(r.codigo, 0, r.salida);
+    assert.equal(leer(env.candado), mio);
+    assert.match(r.salida, /Empieza por herramientas\/candado\.ps1: el nuevo corrige fallas de seguridad/);
+  });
+
+  test('las huellas de las herramientas de la 1.0 son las de verdad', (t) => {
+    const setup = leer(SKILL_BT, 'setup.mjs');
+    for (const f of ['candado.ps1', 'resumen.js']) {
+      const r = spawnSync('git', ['-C', REPO, 'show', `9172f96:skill/bt/plantilla/herramientas/${f}`], { encoding: 'utf8', maxBuffer: 1e7 });
+      if (r.status !== 0) return t.skip('esta copia no trae el historial de git');
+      const h = crypto.createHash('sha256').update(r.stdout.replace(/\r\n/g, '\n')).digest('hex');
+      assert.ok(setup.includes(`'herramientas/${f}': ['${h}']`), f);
+    }
+  });
+
+  test('--actualizar no escribe a través de un enlace', async (t) => {
+    const env = await baseDeLa10();
+    const fuera = path.join(env.raiz, 'FUERA');
+    fs.mkdirSync(fuera);
+    if (!enlazar(fuera, path.join(env.carpetaBase, 'biblioteca'))) return t.skip('no se pudo crear el enlace en este equipo');
+    const antes = env.todo();
+    const r = await env.actualizar();
+    assert.equal(r.codigo, 1, r.salida);
+    assert.match(r.salida, /enlace o una unión/);
+    assert.deepEqual(fs.readdirSync(fuera), []);
+    assert.deepEqual(env.todo(), antes);
+  });
+
+  test('--actualizar sin una base creada, o con opciones que no le tocan, se detiene', async () => {
+    const env = entorno();
+    const r = await nodo(env.setup, ['--actualizar', '--skills', env.skills]);
+    assert.equal(r.codigo, 1);
+    assert.match(r.salida, /todavía no creaste una base/);
+    assert.match((await nodo(env.setup, ['--actualizar', '--nombre', 'Otro'])).salida, /--actualizar no lleva/);
+  });
+
+  test('--renombrar reconoce la skill de la 1.0 que nadie cambió', async () => {
+    const env = await baseDeLa10();
+    const r = await nodo(env.setup, ['--renombrar', '--nombre', 'Atlas Mayor', '--slug', 'atlas', '--skills', env.skills]);
+    assert.equal(r.codigo, 0, r.salida);
+    assert.doesNotMatch(r.salida, /tiene cambios tuyos/);
+    assert.match(leer(env.instalada), /^# Atlas Mayor$/m);
+  });
+});
+
+describe('las herramientas de destilar', { concurrency: true }, () => {
+  // Conversaciones inventadas. El correo y la clave se arman aquí para que el repositorio no lleve nada que parezca real.
+  const correo = ['ana', 'ejemplo.com'].join('@');
+  const clave = 'sk-' + 'abc123'.repeat(5);
+  const carpeta = path.join(RAIZ_TEMP, 'conversaciones');
+  const dice = (type, content, dia, mas = {}) => JSON.stringify({ type, message: { role: type, content }, timestamp: '2026-01-' + dia + 'T12:00:00.000Z', ...mas });
+  const escribir = (proyecto, id, renglones) => {
+    fs.mkdirSync(path.join(carpeta, proyecto), { recursive: true });
+    fs.writeFileSync(path.join(carpeta, proyecto, id + '.jsonl'), renglones.join('\n') + '\n');
+  };
+  escribir('demo-pan', 'aaaaaaaa-1', [
+    dice('user', 'Hazme un tráiler de la panadería', '02'),
+    dice('assistant', [{ type: 'text', text: 'Va la primera versión.' }, { type: 'tool_use', name: 'Bash', input: { command: 'armar --token ' + clave } }], '02'),
+    dice('user', [{ type: 'tool_result', content: 'relleno '.repeat(200000) + 'salida final' }], '02'),
+    dice('user', 'El segundo trailer me encantó.\u2028Mándalo a ' + correo + ' con la clave: ' + clave, '03'),
+    '{"type":"user","message":{"content":"tráiler a medio escri',
+    dice('user', '<system-reminder>tráiler del programa</system-reminder>', '03'),
+    dice('user', 'encargo de tráiler a un ayudante', '03', { isSidechain: true }),
+    JSON.stringify({ type: 'attachment', timestamp: '2026-01-04T12:00:00.000Z', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'Los tráilers, más cortos' } }),
+  ]);
+  escribir('demo-curso', 'bbbbbbbb-2', [dice('user', 'Hazme un tráiler de la panadería', '05'), dice('user', 'Una página web del curso', '06')]);
+  // Lo repetido cuenta en la conversación más vieja, y dos archivos recién escritos pueden traer la misma hora
+  fs.utimesSync(path.join(carpeta, 'demo-pan', 'aaaaaaaa-1.jsonl'), 1767700000, 1767700000);
+  const hilos = (...a) => nodo(path.join(DESTILAR, 'recursos', 'hilos.mjs'), [...a, '--carpeta', carpeta]);
+  const palabras = (...a) => nodo(path.join(DESTILAR, 'recursos', 'palabras.mjs'), [...a, '--carpeta', carpeta]);
+
+  test('hilos.mjs encuentra sin fijarse en acentos, cuenta una vez lo repetido y salta lo que no escribió la persona', async () => {
+    const r = await hilos('TRAILER');
+    assert.equal(r.codigo, 0, r.salida);
+    assert.match(r.salida, /^3 hallazgos distintos \(4 con repetidos\)/);
+    assert.match(r.salida, /2026-01-02 \d\d:\d\d demo-pan piloto aaaaaaaa:1\n/);
+    assert.match(r.salida, /aaaaaaaa:8\n.*Los tráilers/);
+    assert.doesNotMatch(r.salida, /del programa|ayudante|medio escri/);
+  });
+
+  test('hilos.mjs tapa correos y claves, también en los comandos', async () => {
+    const r = await hilos('encantó|armar', '--de', 'todos', '--ancho', '400');
+    assert.equal(r.codigo, 0, r.salida);
+    assert.match(r.salida, /<correo>/);
+    assert.match(r.salida, /comando aaaaaaaa:2\n.*<clave>/);
+    assert.ok(!r.salida.includes(correo) && !r.salida.includes('abc123'), r.salida);
+    // Un corte a la mitad tampoco deja media clave a la vista
+    assert.doesNotMatch((await hilos('abc123$', '--ancho', '60')).salida, /abc123/);
+  });
+
+  // Todo inventado. Lo que parece una clave de un servicio se arma a pedazos.
+  const hex = '0123456789abcdef'.repeat(4);
+  const larga = 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5';
+  const tapado = async (textos) => {
+    const { pedazo } = await import(pathToFileURL(path.join(DESTILAR, 'recursos', 'hilos.mjs')).href);
+    return textos.map((x) => [x, pedazo(`hola ${x} `, 0, x.length + 6)]);
+  };
+
+  test('tapa las contraseñas como las escribe la gente', async () => {
+    const casos = ['contraseña MiGato77', 'usuario ana contraseña MiGato77!', 'contraseña - MiGato77', 'contraseña -> MiGato77', 'contraseña → migatonegro', 'contraseña\nMiGato77',
+      'contraseña:\n\nMiGato77', 'contraseña "MiGato77"', 'contraseña “MiGato77”', 'contraseña «mi gatonegro»', 'contraseña `MiGato77`', 'contraseña\\nMiGato77', 'CONTRASEÑA MIGATO77',
+      'contrasena MiGato77', 'contrasenia: MiGato77', 'la contraseña del wifi es MiGato77', 'la contraseña del wifi de la casa: migatonegro', 'la contraseña es migatonegro.', 'la contraseña es MiGatoNegro y ya',
+      "la contraseña es 'mi gatonegro lindo'", 'la contraseña quedó así: MiGato77', 'cambié la contraseña a MiGato77', 'la contraseña vieja MiGato77 y la nueva MiGato88', 'la contraseña del router XR-500N es MiGato77',
+      'MiGato77 es la contraseña', 'usa MiGato77 como contraseña', '**Contraseña:** MiGato77', '- **Contraseña**: `MiGato77`', '<td>contraseña</td><td>MiGato77</td>', '| contraseña | MiGato77 |', '| contraseña | migatonegro |',
+      '| usuario | contraseña |\n|---|---|\n| ana | MiGato77 |\n| eva | migatonegro |', 'usuario,contraseña\nana,MiGato77', 'usuario y contraseña: ana MiGato77', 'credenciales: ana / MiGato77',
+      'la clave es MiGato77', 'la clave del wifi es MiGatoNegro', 'clave MiGato77', 'mi clave: migatonegro', 'mi password: MiGato77', 'password: mi gatonegro lindo', 'my password is MiGato77', 'la contra es MiGato77', 'pass MiGato77',
+      'x --password "mi gatonegro"', 'mysql -u ana -pMiGato77 base', 'mysqldump -pmigatonegro base', 'postgres://ana:Mi@Gato77@h/db', 'mi NIP: 482177', 'el pin es 482177',
+      '| Sitio | Contraseña | Nota |\r\n|---|---|---|\r\n| Correo | migatonegro | casa |\r\n| Banco | gatito8 | trabajo de la oficina en el centro |\r\n| Luz | gato66 | hogar |', '| Sitio | Usuario | Clave |\n|---|---|---|\n| Correo | ana | migatonegro |\n| Banco | eva | 482177 |',
+      '| Banco | NIP |\n|---|---|\n| Uno | 482177 |', '| user | pass |\n|---|---|\n| ana | migatonegro |', '+------+-------------+\n| user | password    |\n+------+-------------+\n| ana  | migatonegro |\n| eva  | gatito8     |\n+------+-------------+', '{"password":"luna\\"gato77"}', '{\\"password\\":\\"luna\\\\\\"gato77\\"}', '{"password":"luna"gato"}', '{"passwords":["gato77","gato88"]}',
+      'mi nueva contra es gato2024', 'Contra es gato2024', 'una contra de la tele es gato2024', 'mypass es gato2024', 'clave wifi gato2024', 'cambié mi clave a gato2024', 'mi clave quedó en gato2024', 'mis claves son gato2024 y gato2025', 'clave del portón 482177', 'mi api key es gatonegro99',
+      'el nip de la tarjeta es 482177', 'PIN de la SIM: 482177', 'nip bbva: 482177', 'cambié el nip a 482177', 'tu código es 482177', 'tu código de acceso es 482 177', 'OTP: 482177', 'cvc: 482177'];
+    for (const [x, sale] of await tapado(casos)) assert.doesNotMatch(sale, /gat[oi]|482|177/i, x);
+  });
+
+  test('tapa claves de servicios, enlaces firmados, galletas y teléfonos', async () => {
+    const casos = ['dop_v1' + '_' + hex, 'shpat' + '_' + hex.slice(0, 32), 'GOCSPX' + '-' + larga.slice(0, 28), 'https://hooks.slack.com/' + 'services/T01ABCDEF/B01ABCDEF/' + larga.slice(0, 24),
+      'https://ejemplo.com/a?x=1&sig=abcXYZmnop', 'Cookie: sid=abcXYZmnop', 'Cookie: a=1; sid=abcXYZmnop', 'curl -b "sid=abcXYZmnop" x', 'curl -u ana:abcXYZmnop x', 'x --token abcXYZmnop', '{"api_key":"abcXYZmnop"}',
+      'STRIPE_KEY=abcXYZmnop', 'encryption_key: abcXYZmnop', '{"openai_key":"abcXYZmnop"}', '{"privateKey":"abcXYZmnop"}', 'accessKey: abcXYZmnop', 'masterKey=abcXYZmnop', larga.slice(0, 18) + '/' + larga.slice(10, 31), '10.20.30.45', 'Authorization: Bearer abcXYZmnopqrstuvwxyz',
+      '+34 612 345 678', '+56 9 1234 5678', '+52.55.1234.5678', '(555)123-4567', '555.123.4567', 'tel:5512345678', 'tel:+525512345678', 'https://wa.me/525512345678', '{"tel":"5512345678"}', 'llámame al 55 1234 5678.', 'Ana:55 1234 5678'];
+    for (const [x, sale] of await tapado(casos)) assert.doesNotMatch(sale, /0123456789|aB3d|abcXYZ|T01AB|30\.45|345|4567/, x);
+  });
+
+  test('una frase normal se sigue leyendo completa', async () => {
+    const casos = ['la clave del éxito es la constancia', 'la contraseña debe tener 8 letras', 'la contraseña debe tener 8 letras y un número', 'la contraseña es obligatoria para entrar', 'olvidé mi contraseña, ¿cómo la cambio?',
+      'pon un botón para cambiar la contraseña', 'la contraseña de GitHub está en el llavero', 'la contraseña se guarda en /x1/config2.js', 'no guardes contraseñas en el código', 'la palabra clave video2024 no sale', 'la clave es leer antes de cambiar',
+      'el punto clave 3 de 10', 'gasté 81234 tokens', 'tokens 12345 de 200000', 'el token vence cada 24 horas', '# pass 1160', 'estoy en contra de 3 cosas', 'el pin 13 del arduino', 'mkdir -p carpeta/nueva', 'la galleta (cookie) dura 7 días',
+      '2026-12-24 10:30:45', '+2026-12-24 10:30', '24/12/2026 14:55', 'a las 10:30 1234 5678 pasos', '12345678901', '720×1280 a 30', 'https://ejemplo.com/ruta/larga?pagina=2',
+      'monkey: banana', 'voy en contra es decir 3 veces no', 'el código de error es 404', 'la clave del proyecto en 2026', '| Pin | Uso | |---|---| | 13 | led |'];
+    for (const [x, sale] of await tapado(casos)) assert.equal(sale, 'hola ' + x);
+  });
+
+  test('junto a una clave ya tapada, los demás campos se siguen leyendo', async () => {
+    const json = '{"user":"ana","password":"gato77","host":"db1.ejemplo","port":5432,"estado":"listo"}';
+    const lista = '[' + Array(60).fill(json).join(',') + ']';
+    for (const [x, sale] of await tapado([json, json.replace('password', 'clave'), JSON.stringify(json), json.replace(/"/g, "'"), lista, 'DB_PASSWORD=gato77\nHOST=db1.ejemplo\nDB_PORT=5432\nESTADO=listo'])) {
+      assert.doesNotMatch(sale, /gato/, x);
+      for (const [que] of x.matchAll(/db1\.ejemplo|5432|listo/g)) assert.equal(sale.split(que).length, x.split(que).length, `${que} en ${sale.slice(0, 200)}`);
+    }
+  });
+
+  test('tapa entera una llave privada larga, también vista desde el final', async () => {
+    const { pedazo } = await import(pathToFileURL(path.join(DESTILAR, 'recursos', 'hilos.mjs')).href);
+    const marca = (x) => `-----${x} RSA PRIVATE ` + 'KEY-----';
+    const t = `${marca('BEGIN')}\n${('aB3/dE5+fG7'.repeat(6).slice(0, 64) + '\n').repeat(50)}${marca('END')}\nya puedes publicar`;
+    const i = t.indexOf('publicar');
+    assert.match(pedazo(t, i - 130, i + 130), /publicar/);
+    for (const [a, b] of [[i - 130, i + 130], [2600, 2860]]) assert.doesNotMatch(pedazo(t, a, b), /aB3|dE5|END/);
+  });
+
+  test('tapar un mensaje de tres millones de letras no se atora', async () => {
+    const { pedazo } = await import(pathToFileURL(path.join(DESTILAR, 'recursos', 'hilos.mjs')).href);
+    for (const x of ['la contraseña de la casa ', 'sk-', '| contraseña ', 'a']) {
+      const t = x.repeat(3e6 / x.length);
+      const antes = Date.now();
+      pedazo(t, 0, t.length);
+      assert.ok(Date.now() - antes < 40000, `${x}: ${Date.now() - antes} ms`);
+    }
+  });
+
+  test('lo que no se deja leer se salta y se cuenta, y no tumba la búsqueda', async (t) => {
+    const mala = path.join(RAIZ_TEMP, 'conversaciones-malas');
+    fs.mkdirSync(path.join(mala, 'demo'), { recursive: true });
+    fs.writeFileSync(path.join(mala, 'demo', 'cccccccc-3.jsonl'), [dice('user', [{ type: 'text', text: 7 }, { type: 'text', text: { a: 1 } }], '02'), dice('user', 'el faro sigue', '02')].join('\n'));
+    const recurso = (cual, ...a) => nodo(path.join(DESTILAR, 'recursos', cual), [...a, '--carpeta', mala]);
+    let r = await recurso('hilos.mjs', 'faro');
+    assert.match(r.salida, /^1 hallazgos/, 'un «text» que no es texto no abandona la conversación');
+    assert.doesNotMatch(r.salida, /AVISO/);
+    assert.match((await recurso('hilos.mjs', '--lee', 'cccccccc:2')).salida, /^>> .*el faro sigue/m);
+    if (!enlazar(path.join(mala, 'no-existe'), path.join(mala, 'demo', 'rota.jsonl'))) return t.skip('no se pudo crear el enlace en este equipo');
+    r = await recurso('hilos.mjs', 'faro');
+    assert.equal(r.codigo, 0, r.salida);
+    assert.match(r.salida, /^1 hallazgos/);
+    assert.match(r.salida, /AVISO: no pude leer completas 1 conversaciones o carpetas: rota \(ENOENT\)/);
+    r = await recurso('palabras.mjs', 'faro');
+    assert.match(r.salida, /faro: 1 mensajes[^]*AVISO: no pude leer completas 1/);
+  });
+
+  test('las ayudas dicen lo que no se tapa y qué hacer si una búsqueda no termina', async () => {
+    const { salida } = await nodo(path.join(DESTILAR, 'recursos', 'hilos.mjs'), ['--ayuda']);
+    assert.match(salida, /contraseña sin números ni signo que la\s+anuncie/);
+    assert.match(salida, /diez dígitos sueltos/);
+    assert.match(salida, /repeticiones dentro de repeticiones[^]*Ctrl\+C/);
+  });
+
+  test('hilos.mjs lee alrededor de un hallazgo y acota por carpeta y por fecha', async () => {
+    const lee = await hilos('--lee', 'aaaaaaaa:4', '--cerca', '1');
+    assert.equal(lee.codigo, 0, lee.salida);
+    const [antes, ahi, despues] = lee.salida.trimEnd().split('\n');
+    assert.match(antes, /^ {3}2026-01-02 .* salida 3: relleno .*letras: sube --ancho/);
+    assert.match(ahi, /^>> .* piloto 4: El segundo trailer/);
+    assert.match(despues, /piloto 8: Los tráilers/);
+    assert.ok(!lee.salida.includes(correo));
+    assert.match((await hilos('.', '--en', 'curso')).salida, /^2 hallazgos/);
+    assert.match((await hilos('.', '--desde', '2026-01-04', '--hasta', '2026-01-05')).salida, /^2 hallazgos/);
+    assert.match((await hilos('salida final', '--de', 'salida')).salida, /^1 hallazgos/);
+  });
+
+  test('hilos.mjs explica en llano una búsqueda mal escrita, una opción que no conoce o una carpeta vacía', async () => {
+    for (const [args, dice] of [[['(abc'], /No entiendo la búsqueda/], [['a', '--nada'], /No entiendo «--nada»/], [['a', '--desde', 'ayer'], /AAAA-MM-DD/],
+      [['a', '--maximo', 'x'], /número/], [['a', '--en', 'no-hay'], /No hay conversaciones/], [['--lee', 'zzz:1'], /--lee/], [[], /node hilos\.mjs/]]) {
+      const r = await hilos(...args);
+      assert.equal(r.codigo, 1, r.salida);
+      assert.match(r.salida, dice);
+      assert.doesNotMatch(r.salida, /at .*\.mjs:\d/, 'sin volcar el error de Node');
+    }
+  });
+
+  test('palabras.mjs cuenta mensajes distintos, con plural y sin acentos, y sus frases también van tapadas', async () => {
+    const r = await palabras('trailer', 'pagina web', 'tra', '--frases', '5');
+    assert.equal(r.codigo, 0, r.salida);
+    assert.match(r.salida, /^trailer: 3 mensajes en 1 carpetas$/m);
+    assert.match(r.salida, /^pagina web: 1 mensajes en 1 carpetas$/m);
+    assert.match(r.salida, /^tra: 0 mensajes/m, 'busca la palabra completa');
+    assert.match(r.salida, /<correo>/);
+    assert.ok(!r.salida.includes(correo) && !r.salida.includes('abc123'), r.salida);
+  });
 });
 
 // ---------------------------------------------------------------- herramientas de la base
@@ -781,7 +1266,7 @@ test('skill personalizada de la plantilla: descripción con el mismo mensaje y m
 test('toda ruta que la plantilla nombra entre comillas inversas existe en la plantilla', () => {
   const plantilla = path.join(SKILL_BT, 'plantilla');
   const existentes = new Set(archivos(plantilla));
-  const dirs = new Set(['reglas', 'plantillas', 'encargos', 'metricas', 'buzon', 'registro', 'soluciones', 'piloto', 'fichas', 'lecciones', 'fuentes', 'herramientas', 'skill']);
+  const dirs = new Set(['reglas', 'plantillas', 'encargos', 'metricas', 'buzon', 'registro', 'soluciones', 'piloto', 'fichas', 'lecciones', 'fuentes', 'herramientas', 'skill', 'biblioteca']);
   const faltan = [];
   for (const rel of existentes) {
     const texto = fs.readFileSync(path.join(plantilla, ...rel.split('/')), 'utf8');
@@ -790,7 +1275,7 @@ test('toda ruta que la plantilla nombra entre comillas inversas existe en la pla
       const esCarpetaConocida = dirs.has(ref.split('/')[0]);
       const esArchivoRaiz = /^[A-Z]+\.md$/.test(ref);
       if (!esCarpetaConocida && !esArchivoRaiz) continue;
-      if (ref.includes('<') || /AAAA/.test(ref) || ref.startsWith('buzon/_curacion') || ref.startsWith('buzon/descartadas') || ref.startsWith('skill/')) continue;
+      if (ref.includes('<') || /AAAA/.test(ref) || ref.startsWith('buzon/_curacion') || ref.startsWith('buzon/_biblioteca') || ref.startsWith('buzon/descartadas') || ref.startsWith('skill/')) continue;
       const ok = existentes.has(ref) || [...existentes].some((e) => e.startsWith(ref + '/'));
       if (!ok) faltan.push(`${rel} -> ${ref}`);
     }
@@ -863,7 +1348,7 @@ test('privacidad: ninguna palabra de la lista local aparece en ningún archivo n
   assert.deepEqual(hallazgos, []); // no se imprime la palabra: solo dónde y cuál renglón de la lista
 });
 
-test('privacidad: sin rutas de disco, carpetas personales, correos ni el usuario de este equipo en ningún archivo', () => {
+test('privacidad: sin rutas de disco, carpetas personales, correos en ningún archivo, ni el usuario de este equipo si aquí se mantiene el repositorio', () => {
   const GENERICAS = [
     [/\b[A-Za-z]:[\/][^\s]/, 'ruta de disco de Windows'],
     [/\/(?:Users|home)\/[a-z]/i, 'carpeta personal de macOS o Linux'],
@@ -871,7 +1356,9 @@ test('privacidad: sin rutas de disco, carpetas personales, correos ni el usuario
     [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/, 'correo'],
     [/arxiv\.org\/(?:abs|html)\/(?!2602\.11988)/i, 'cita de otro artículo'],
   ];
-  const usuarios = [...new Set([os.userInfo().username, path.basename(os.homedir())])].filter((u) => u && u.length >= 4).map(palabrasDe);
+  // El nombre de usuario solo se busca donde está la lista local: a quien baja una copia y se llama «casa» o «usuario» le saldrían
+  // fallos en palabras comunes. Las rutas personales se cuidan en todas partes, con las reglas de arriba.
+  const usuarios = !fs.existsSync(PRIVADO_LOCAL) ? [] : [...new Set([os.userInfo().username, path.basename(os.homedir())])].filter((u) => u && u.length >= 4).map(palabrasDe);
   const hallazgos = [];
   for (const archivo of recorrerRepo()) {
     const rel = rutaRel(archivo);
@@ -891,7 +1378,7 @@ test('privacidad: ningún marcador sin sustituir fuera de la plantilla, y en la 
   for (const archivo of recorrerRepo()) {
     const rel = rutaRel(archivo);
     const texto = sinBinarios(archivo);
-    if (rel.startsWith('skill/bt/plantilla/')) {
+    if (/^skill\/bt\/(?:plantilla|anteriores)\//.test(rel)) {
       for (const m of texto.matchAll(/\{\{[^}]*\}\}/g)) if (!/^\{\{(NOMBRE|SLUG|RUTA)\}\}$/.test(m[0])) hallazgos.push(`${rel}: marcador no válido ${m[0]}`);
     } else if (!rel.startsWith('pruebas/') && rel !== 'skill/bt/setup.mjs' && /\{\{[^}]*\}\}/.test(texto)) hallazgos.push(`${rel}: marcador suelto`);
   }

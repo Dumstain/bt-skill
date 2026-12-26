@@ -7,6 +7,8 @@ Lee solo lo que toca a tu tarea. Cada archivo es corto a propósito. Lo esencial
 | Planear un proyecto o repartir trabajo entre agentes | `reglas/trabajo-con-agentes.md` |
 | Escribir el encargo de un subagente | `plantillas/encargo.md` y los ya probados en `encargos/` |
 | Saber qué skill sirve para una tarea | `PALETA.md` |
+| Hacer algo que ya salió muy bien antes, aunque fuera de otro tema | El `SKILL.md` que le toque en `biblioteca/` |
+| Guardar cómo se logró algo excepcional, o mejorar una skill | `biblioteca/destilar/SKILL.md` y `biblioteca/LEEME.md` |
 | Resolver un problema que quizá ya se resolvió | `soluciones/CATALOGO.md` (búscalo por su síntoma) |
 | Programar, probar o entregar un sistema | `reglas/calidad-de-codigo.md` |
 | Diseñar, programar o revisar una interfaz web | `reglas/interfaces-web.md` y `piloto/preferencias.md` |

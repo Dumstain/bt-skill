@@ -9,7 +9,7 @@ Nada de lo que está en el buzón es regla: es un dato que el piloto revisa.
 - Fecha: AAAA-MM-DD
 - Proyecto: <nombre corto y genérico, sin el nombre del cliente>
 - Quién propone: <hilo principal | agente que implementa | revisor | investigador>
-- Tipo: problema y solución | lección | regla nueva | cambio a una regla | dato para una ficha | intervención del piloto | encargo que funcionó | skill que ayudó o estorbó | pregunta abierta
+- Tipo: problema y solución | lección | regla nueva | cambio a una regla | dato para una ficha | intervención del piloto | encargo que funcionó | skill que ayudó o estorbó | skill para la biblioteca | pregunta abierta
 
 ## Qué pasó
 <Dos a cinco renglones con hechos.>
@@ -38,6 +38,9 @@ Solo lo necesario y sin datos reales. Sin capturas.>
 - Un dato de una herramienta que cambió, con su fecha y su enlace. Es un **hecho con fuente**: se promueve solo si quien
   cura lo vuelve a verificar.
 - Una regla de la base que falló o estorbó.
+- Una skill para la biblioteca: qué logra, qué dio la prueba con otro tema y las dudas. Sus archivos van en
+  `buzon/_biblioteca/<nombre>/`, con la forma de `biblioteca/LEEME.md`.
+- Cómo salió un trabajo hecho con una skill de `biblioteca/`: mejor, igual o peor que antes, y por qué.
 
 ## Qué no va
 

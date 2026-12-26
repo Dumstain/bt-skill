@@ -12,7 +12,10 @@ const fs = require('fs');
 const path = require('path');
 
 const PESOS = { haiku: 1, sonnet: 20, opus: 40, fable: 80 };
-const TIPOS = ['investigacion', 'sintesis', 'auditoria', 'diagnostico', 'implementacion', 'revision', 'pruebas'];
+const TIPOS = ['investigacion', 'sintesis', 'auditoria', 'diagnostico', 'implementacion', 'revision', 'pruebas',
+  'diseno', 'documentacion', 'retrabajo'];
+// Un renglón que junta varios modelos cuenta, pero sin peso: no se sabe cuánto gastó cada uno.
+const MODELOS = [...Object.keys(PESOS), 'mixto'];
 const ESFUERZOS = ['bajo', 'medio', 'alto', 'muy_alto', 'maximo', 'por_defecto'];
 const RESULTADOS = ['aceptado', 'aceptado_con_ajustes', 'rechazado', 'interrumpido'];
 const VALIOS = ['si', 'parcial', 'no'];
@@ -36,8 +39,11 @@ const esTexto = (v) => typeof v === 'string' && v.trim() !== '';
 // Devuelve { fila } con campos normalizados (ausente = null) o { error } con el motivo.
 function normalizar(o) {
   if (o === null || typeof o !== 'object' || Array.isArray(o)) return { error: 'el renglón no es un objeto JSON' };
-  const g = (k) => (o[k] === undefined ? null : o[k]);
-  for (const k of ['fecha', 'proyecto', 'tarea', 'tipo', 'modelo']) {
+  const g = (k) => {
+    if (k === 'valio' && typeof o[k] === 'boolean') return o[k] ? 'si' : 'no';
+    return o[k] === undefined ? null : o[k];
+  };
+  for (const k of ['fecha', 'proyecto', 'tarea', 'tipo']) {
     if (!esTexto(g(k))) return { error: `falta el campo obligatorio "${k}"` };
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.fecha) || Number.isNaN(Date.parse(o.fecha))) return { error: `fecha inválida "${o.fecha}"` };
@@ -45,7 +51,7 @@ function normalizar(o) {
   const textoONulo = (k) => g(k) === null || typeof g(k) === 'string' ? null : `"${k}" debe ser texto o null`;
   const enteroONulo = (k, min) => g(k) === null || (esEntero(g(k)) && g(k) >= min) ? null : `"${k}" debe ser entero >= ${min} o null`;
   const errores = [
-    enLista('tipo', TIPOS), g('modelo') !== null && !Object.prototype.hasOwnProperty.call(PESOS, g('modelo')) ? `modelo desconocido ${JSON.stringify(g('modelo'))}: agrégalo con su peso en PESOS, al inicio de herramientas/resumen.js` : null, enLista('esfuerzo', ESFUERZOS),
+    enLista('tipo', TIPOS), g('modelo') !== null && !MODELOS.includes(g('modelo')) ? `modelo desconocido ${JSON.stringify(g('modelo'))}: agrégalo con su peso en PESOS, al inicio de herramientas/resumen.js` : null, enLista('esfuerzo', ESFUERZOS),
     enLista('resultado', RESULTADOS), enLista('valio', VALIOS), enLista('causa_desperdicio', CAUSAS),
     textoONulo('modulo'), textoONulo('plantilla'), textoONulo('nota'),
     enteroONulo('agentes', 1), enteroONulo('rondas_retrabajo', 0), enteroONulo('tokens', 0), enteroONulo('usos_herramienta', 0),
@@ -65,7 +71,7 @@ function normalizar(o) {
 function leerRenglones(texto) {
   const filas = [];
   const invalidos = [];
-  texto.replace(/^﻿/, '').split(/\r?\n/).forEach((linea, i) => {
+  texto.replace(/^\uFEFF/, '').split(/\r?\n/).forEach((linea, i) => {
     if (linea.trim() === '') return;
     let obj;
     try { obj = JSON.parse(linea); } catch (e) { invalidos.push({ numero: i + 1, motivo: 'no es JSON válido' }); return; }
@@ -76,8 +82,10 @@ function leerRenglones(texto) {
 }
 
 // ---------- Cálculo ----------
-const pesoDe = (f) => (f.tokens === null ? 0 : f.tokens * PESOS[f.modelo]);
-const aPrimera = (f) => f.resultado === 'aceptado' && f.rondas_retrabajo === 0;
+const pesoDe = (f) => (f.tokens === null ? 0 : f.tokens * (PESOS[f.modelo] || 0));
+// Un renglón de retrabajo no es una tarea nueva, y sin resultado todavía no se sabe: ninguno entra en «a la primera».
+const juzgable = (f) => f.resultado !== null && f.tipo !== 'retrabajo';
+const aPrimera = (f) => juzgable(f) && f.resultado === 'aceptado' && f.rondas_retrabajo === 0;
 const porcentaje = (n, d) => (d ? (n / d) * 100 : 0);
 const sumar = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
 const promedio = (xs, f) => (xs.length ? sumar(xs, f) / xs.length : null);
@@ -87,10 +95,11 @@ function basicas(fs_) {
   const conTokens = fs_.filter((f) => f.tokens !== null);
   const conSegundos = fs_.filter((f) => f.segundos !== null);
   const primera = fs_.filter(aPrimera).length;
+  const juzgadas = fs_.filter(juzgable).length;
   const tokens = sumar(fs_, (f) => f.tokens || 0);
   const peso = sumar(fs_, pesoDe);
   return {
-    tareas: fs_.length, tokens, peso, primera, pctPrimera: porcentaje(primera, fs_.length),
+    tareas: fs_.length, tokens, peso, primera, juzgadas, pctPrimera: juzgadas ? porcentaje(primera, juzgadas) : null,
     tokensPromedio: promedio(conTokens, (f) => f.tokens), segundosPromedio: promedio(conSegundos, (f) => f.segundos),
     retrabajoPromedio: promedio(fs_, (f) => f.rondas_retrabajo),
   };
@@ -108,14 +117,16 @@ function calcular(fs_) {
   const b = basicas(fs_);
   const desperdicioTokens = sumar(fs_, (f) => (f.tokens || 0) * fraccion(f));
   const desperdicioPeso = sumar(fs_, (f) => pesoDe(f) * fraccion(f));
+  const sinPeso = fs_.filter((f) => !PESOS[f.modelo]);
   const r = {
     ...b, agentes: sumar(fs_, (f) => f.agentes), minutos: sumar(fs_, (f) => f.segundos || 0) / 60,
     desperdicioTokens, pctDesperdicioTokens: porcentaje(desperdicioTokens, b.tokens),
     desperdicioPeso, pctDesperdicioPeso: porcentaje(desperdicioPeso, b.peso),
     sinValorar: fs_.filter((f) => f.valio === null).length, sinTokens: fs_.filter((f) => f.tokens === null).length,
+    sinPeso: sinPeso.length, tokensSinPeso: sumar(sinPeso, (f) => f.tokens || 0),
     porModelo: {}, porTipo: {}, porCausa: {}, porPlantilla: {},
   };
-  for (const [k, v] of agrupar(fs_, (f) => f.modelo)) {
+  for (const [k, v] of agrupar(fs_, (f) => f.modelo || 'sin modelo')) {
     const m = basicas(v);
     r.porModelo[k] = { ...m, pctTokens: porcentaje(m.tokens, b.tokens), pctPeso: porcentaje(m.peso, b.peso) };
   }
@@ -140,24 +151,26 @@ const ordenar = (obj, orden) => [...orden.filter((k) => k in obj), ...Object.key
 // Devuelve el bloque { titulo, resumen, tablas: [{titulo, cols, filas}] } de un grupo ya calculado.
 function bloque(titulo, r) {
   const resumen = `Tareas ${entero(r.tareas)} | agentes ${entero(r.agentes)} | tokens ${entero(r.tokens)} | peso ${entero(r.peso)} | `
-    + `minutos ${decimal(r.minutos)} | aceptadas a la primera ${r.primera} de ${r.tareas} (${pct(r.pctPrimera)}) | `
+    + `minutos ${decimal(r.minutos)} | aceptadas a la primera ${r.primera} de ${r.juzgadas} (${opcional(r.pctPrimera, pct)}) | `
     + `desperdicio en tokens ${entero(r.desperdicioTokens)} (${pct(r.pctDesperdicioTokens)}) | `
     + `desperdicio en peso ${entero(r.desperdicioPeso)} (${pct(r.pctDesperdicioPeso)}) | `
-    + `sin valorar ${r.sinValorar} | sin tokens ${r.sinTokens}`;
+    + `sin valorar ${r.sinValorar} | sin tokens ${r.sinTokens}`
+    + (r.sinPeso ? ` | sin peso ${r.sinPeso} (${entero(r.tokensSinPeso)} tokens)` : '');
   const tablas = [
     { titulo: 'Por modelo', cols: ['Modelo', 'Tareas', 'Tokens', '% tokens', 'Peso', '% peso', 'A la primera'],
       filas: ordenar(r.porModelo, Object.keys(PESOS)).map((k) => { const m = r.porModelo[k];
-        return [k, entero(m.tareas), entero(m.tokens), pct(m.pctTokens), entero(m.peso), pct(m.pctPeso), pct(m.pctPrimera)]; }) },
+        const peso = PESOS[k] ? [entero(m.peso), pct(m.pctPeso)] : ['-', '-'];
+        return [k, entero(m.tareas), entero(m.tokens), pct(m.pctTokens), ...peso, opcional(m.pctPrimera, pct)]; }) },
     { titulo: 'Por tipo de tarea', cols: ['Tipo', 'Tareas', 'Tokens prom.', 'Segundos prom.', 'A la primera'],
       filas: ordenar(r.porTipo, TIPOS).map((k) => { const t = r.porTipo[k];
-        return [k, entero(t.tareas), opcional(t.tokensPromedio, entero), opcional(t.segundosPromedio, decimal), pct(t.pctPrimera)]; }) },
+        return [k, entero(t.tareas), opcional(t.tokensPromedio, entero), opcional(t.segundosPromedio, decimal), opcional(t.pctPrimera, pct)]; }) },
     { titulo: 'Por causa de desperdicio', cols: ['Causa', 'Tareas', 'Tokens desperdiciados', 'Peso desperdiciado'],
       filas: ordenar(r.porCausa, [...CAUSAS, 'sin causa']).map((k) => { const c = r.porCausa[k];
         return [k, entero(c.tareas), entero(c.tokens), entero(c.peso)]; }) },
     { titulo: 'Por plantilla de encargo', cols: ['Plantilla', 'Tareas', 'A la primera', 'Tokens prom.', 'Retrabajo prom.', 'Nota'],
       filas: ordenar(r.porPlantilla, []).filter((k) => k !== 'sin plantilla').concat('sin plantilla' in r.porPlantilla ? ['sin plantilla'] : [])
         .map((k) => { const p = r.porPlantilla[k];
-          return [k, entero(p.tareas), pct(p.pctPrimera), opcional(p.tokensPromedio, entero), opcional(p.retrabajoPromedio, decimal), p.pocosDatos ? 'pocos datos' : '']; }) },
+          return [k, entero(p.tareas), opcional(p.pctPrimera, pct), opcional(p.tokensPromedio, entero), opcional(p.retrabajoPromedio, decimal), p.pocosDatos ? 'pocos datos' : '']; }) },
   ];
   return { titulo, resumen, tablas };
 }
@@ -195,6 +208,13 @@ function autoprueba() {
   const r = calcular(filas.filter((f) => f.proyecto === 'demo'));
   const dec1 = (x) => Math.round(x * 10) / 10;
   const p = r.porPlantilla['impl-v1'] || {};
+  // Un renglón suelto con lo que se le ponga: [campos, tareas juzgadas, peso, sin peso], o el motivo si no se acepta.
+  const suelto = (extra) => {
+    const x = leerRenglones(JSON.stringify({ ...base, tipo: 'pruebas', modelo: 'sonnet', tokens: 1000, resultado: 'aceptado', ...extra }));
+    if (x.invalidos.length) return x.invalidos[0].motivo.split(':')[0];
+    const [f, k] = [x.filas[0], calcular(x.filas)];
+    return [f.tipo, f.modelo, f.valio, k.juzgadas, k.peso, k.sinPeso].join();
+  };
   const comprobaciones = [
     ['renglones válidos', invalidos.length === 0 && filas.length, 4],
     ['tareas', r.tareas, 4], ['agentes', r.agentes, 4], ['tokens', r.tokens, 200000], ['peso', r.peso, 3830000],
@@ -208,6 +228,12 @@ function autoprueba() {
     ['plantilla impl-v1 tareas', p.tareas, 2], ['plantilla impl-v1 % a la primera', dec1(p.pctPrimera), 50.0],
     ['plantilla impl-v1 tokens promedio', p.tokensPromedio, 75000], ['plantilla impl-v1 retrabajo promedio', p.retrabajoPromedio, 0.5],
     ['plantilla impl-v1 pocos datos', p.pocosDatos, true],
+    ['tipo diseno', suelto({ tipo: 'diseno' }), 'diseno,sonnet,,1,20000,0'], ['tipo documentacion', suelto({ tipo: 'documentacion' }), 'documentacion,sonnet,,1,20000,0'],
+    ['retrabajo no entra en «a la primera»', suelto({ tipo: 'retrabajo' }), 'retrabajo,sonnet,,0,20000,0'],
+    ['sin resultado no entra en «a la primera»', suelto({ resultado: null }), 'pruebas,sonnet,,0,20000,0'],
+    ['mixto cuenta, pero sin peso', suelto({ modelo: 'mixto' }), 'pruebas,mixto,,1,0,1'], ['sin modelo, sin peso', suelto({ modelo: null }), 'pruebas,,,1,0,1'],
+    ['valio true es si', suelto({ valio: true }), 'pruebas,sonnet,si,1,20000,0'], ['valio false es no', suelto({ valio: false }), 'pruebas,sonnet,no,1,20000,0'],
+    ['modelo desconocido no entra', suelto({ modelo: 'otro' }), 'modelo desconocido "otro"'],
   ];
   let bien = 0;
   for (const [nombre, obtenido, esperado] of comprobaciones) {

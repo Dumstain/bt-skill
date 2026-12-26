@@ -44,3 +44,7 @@ una decisión que cambió, preguntando antes.
 Las respuestas van al buzón, una por archivo, con `buzon/PLANTILLA.md`: problemas resueltos, lecciones, propuestas,
 intervenciones del piloto y datos para fichas. Sin nombres de clientes ni datos reales.
 Actualiza el renglón de tu proyecto en `registro/proyectos.md`: estado, fecha y una línea de siguiente paso.
+
+Si algo quedó excepcional y es un trabajo que se va a repetir, sigue `biblioteca/destilar/SKILL.md`: separa lo que sirve con
+otro tema y deja la skill propuesta. Si se usó una skill de `biblioteca/`, pregúntale al piloto si el resultado quedó mejor,
+igual o peor que antes, y déjalo en el buzón con el nombre de la skill y su versión.

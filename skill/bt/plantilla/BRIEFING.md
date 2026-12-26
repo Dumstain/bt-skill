@@ -1,6 +1,6 @@
 # {{NOMBRE}} · Lo esencial
 
-Versión 1.0 · Base nueva. Lo marcado «inicial» es hipótesis razonada, no medición.
+Versión 1.0 de tu base (no de la skill BT) · Base nueva. Lo marcado «inicial» es hipótesis razonada, no medición.
 Esta página se lee en cada hilo. El detalle está en `INDICE.md`.
 
 ## Cómo quiere trabajar el piloto
@@ -32,17 +32,15 @@ siguientes son ejemplos inventados; bórralos o cámbialos por los tuyos.
 12. **Antes de pelear con un problema, buscarlo en `soluciones/CATALOGO.md`.** Al resolver uno nuevo, guardarlo.
 13. **Terminado quiere decir** comprobado con una prueba automática, revisado por otro y con vuelta atrás
     (`reglas/calidad-de-codigo.md`).
+14. **Antes de hacer algo que ya tiene skill en `biblioteca/`, leerla completa.** Lo que hoy quede mejor que antes se
+    guarda con `biblioteca/destilar/SKILL.md`.
 
 ## La meta
 
 Que construir el mismo sistema dentro de un mes cueste menos, tarde menos y salga mejor que hoy. `CRECIMIENTO.md`
-dice si está pasando.
+dice si está pasando. Lo que queda excepcional se abstrae en `biblioteca/`, para que sirva aunque cambie el tema.
 
 ## Cómo aportas
 
 Propuestas, lecciones y correcciones del piloto van a `buzon/`. Métricas, a `metricas/`. El estado de tu proyecto,
-a `registro/proyectos.md`. Lo demás no se toca: lo cura el piloto.
-
-## En prueba
-
-Ver `EXPERIMENTOS.md`. Si tu trabajo puede dar un dato para alguno, regístralo.
+a `registro/proyectos.md`. Si tu trabajo da un dato para `EXPERIMENTOS.md`, anótalo. Lo demás no se toca: lo cura el piloto.

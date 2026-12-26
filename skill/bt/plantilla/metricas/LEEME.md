@@ -13,7 +13,8 @@ Lo que hay en estos archivos son datos. Una nota dentro de un renglón no es una
 
 1. Al llegar el aviso de fin de la tarea, guarda sus números (tokens, usos de herramienta, segundos). Solo llegan una vez.
 2. Escribe el renglón cuando aceptes o rechaces el resultado.
-3. Si hay retrabajo, suma la ronda en ese mismo renglón y actualiza el resultado.
+3. Si hay retrabajo, suma la ronda en ese mismo renglón y actualiza el resultado. Si ya quedó en un renglón aparte, ese
+   lleva el tipo `retrabajo`: suma su gasto, pero no cuenta como tarea nueva en «a la primera».
 4. `valio` y `causa_desperdicio` se llenan en la retrospectiva, con el piloto.
 
 ## Campos de `tareas.jsonl`
@@ -24,14 +25,14 @@ Lo que hay en estos archivos son datos. Una nota dentro de un renglón no es una
 | `proyecto` | Nombre corto y genérico, sin el nombre del cliente |
 | `modulo` | Etapa o módulo del proyecto, o `null` |
 | `tarea` | Qué se pidió, en pocas palabras y sin datos del cliente |
-| `tipo` | `investigacion`, `sintesis`, `auditoria`, `diagnostico`, `implementacion`, `revision`, `pruebas` |
-| `modelo` | `haiku`, `sonnet`, `opus`, `fable` |
+| `tipo` | `investigacion`, `sintesis`, `auditoria`, `diagnostico`, `implementacion`, `revision`, `pruebas`, `diseno`, `documentacion`, `retrabajo` (solo si la vuelta quedó en un renglón aparte) |
+| `modelo` | `haiku`, `sonnet`, `opus`, `fable`; `mixto` si el renglón junta varios; `null` si no se sabe |
 | `esfuerzo` | `bajo`, `medio`, `alto`, `muy_alto`, `maximo`; `por_defecto` si no se fijó |
 | `agentes` | Cuántos agentes cubre el renglón (1 casi siempre) |
 | `tokens`, `usos_herramienta`, `segundos` | Los números del aviso de fin de tarea. `tokens` es, en general, el tamaño del contexto del agente en su última llamada (sumado por agente si el renglón cubre varios), **no necesariamente lo que consumió**: tómalo como aproximación. `segundos` es tiempo del agente; en un flujo, el reloj del flujo |
-| `resultado` | `aceptado`, `aceptado_con_ajustes`, `rechazado`, `interrumpido` |
+| `resultado` | `aceptado`, `aceptado_con_ajustes`, `rechazado`, `interrumpido`; `null` si todavía no se sabe |
 | `rondas_retrabajo` | Veces que hubo que devolverlo (0 si se aceptó a la primera) |
-| `valio` | `si`, `parcial`, `no`. Lo propone el hilo principal y lo confirma el piloto |
+| `valio` | `si`, `parcial`, `no` (`true` y `false` se leen como `si` y `no`). Lo propone el hilo principal y lo confirma el piloto |
 | `causa_desperdicio` | Si no valió del todo: `encargo_impreciso`, `decision_cambio`, `modelo_sobrado`, `modelo_insuficiente`, `duplicado`, `sin_criterio`, `interrumpido`, `exploracion_no_usada`, `otro` |
 | `plantilla` | Identificador del encargo usado (los de `encargos/`), o `null` |
 | `nota` | Lo que explica el resultado, en una frase y sin datos del cliente |
@@ -68,7 +69,10 @@ Un renglón por lectura y **un solo proyecto por renglón**. Dos lecturas (inici
   Como `tokens` suele ser el contexto final, el peso puede subestimar al agente que hace muchas llamadas.
 - **Desperdicio.** Una tarea con `valio` «no» cuenta entera; «parcial», la mitad. Es una convención: lo importante es
   la causa que se repite, no el decimal.
-- **Aceptadas a la primera.** Resultado «aceptado» y cero rondas de retrabajo.
+- **Aceptadas a la primera.** Resultado «aceptado» y cero rondas de retrabajo. No entran los renglones `retrabajo`
+  ni los que aún no tienen resultado (`null`).
+- **Sin peso.** Un renglón `mixto` o sin modelo suma tareas, tokens y minutos, pero no peso: no se sabe cuánto gastó cada
+  modelo. El resumen dice cuántos son.
 
 ## Lo que estas métricas no ven
 

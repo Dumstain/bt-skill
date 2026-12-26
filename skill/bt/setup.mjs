@@ -4,7 +4,7 @@
 //
 // Uso:
 //   node setup.mjs [--nombre "Atlas"] [--carpeta "<ruta>"] [--slug atlas] [--skills "<carpeta de skills>"]
-//                  [--renombrar] [--reducir] [--si] [--simular] [--ayuda]
+//                  [--actualizar] [--renombrar] [--reducir] [--si] [--simular] [--ayuda]
 //
 // Reglas de seguridad (sin excepciones):
 //   - Nunca borra nada.
@@ -21,8 +21,9 @@ import { fileURLToPath } from 'node:url';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const PLANTILLA = path.join(AQUI, 'plantilla');
+const ANTERIORES = path.join(AQUI, 'anteriores');
 const CONFIG_AQUI = path.join(AQUI, 'bt.config.json');
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const SLUGS_RESERVADOS = ['bt'];
 // Nombres que Windows reserva para dispositivos: una carpeta con ese nombre no se puede usar bien (ni con git).
 const SLUGS_DE_WINDOWS = ['con', 'prn', 'aux', 'nul', ...Array.from({ length: 9 }, (_, i) => 'com' + (i + 1)), ...Array.from({ length: 9 }, (_, i) => 'lpt' + (i + 1))];
@@ -36,6 +37,8 @@ Uso: node setup.mjs [opciones]
   --slug atlas           nombre corto para invocar la skill (minúsculas, números y guiones; 1 a 40).
                          Si no lo das, se saca del nombre
   --skills "<ruta>"      carpeta de skills de Claude Code (por omisión ~/.claude/skills)
+  --actualizar           para una base hecha con una versión anterior: agrega los archivos de la plantilla que le falten,
+                         pone al día su skill y dice qué archivos tuyos traen texto nuevo. No pisa ni borra ninguno
   --renombrar            cambia el nombre (o la ruta, si moviste la carpeta) de una base ya creada.
                          No borra ni toca tu conocimiento
   --reducir              deja la skill de arranque con su descripción corta (solo configurar). El setup ya lo hace
@@ -58,7 +61,7 @@ const vaciar = () => { if (salida.length) console.log(salida.join('\n')); salida
 // ---------- Argumentos ----------
 function leerArgumentos(argv) {
   const conValor = ['nombre', 'carpeta', 'slug', 'skills'];
-  const banderas = ['renombrar', 'reducir', 'si', 'simular', 'ayuda'];
+  const banderas = ['actualizar', 'renombrar', 'reducir', 'si', 'simular', 'ayuda'];
   const opc = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -201,7 +204,9 @@ function generarSkill(texto, v) {
   return sustituir(m[1], vy) + sustituir(m[2], v);
 }
 
-const leerPlantilla = (rel) => fs.readFileSync(path.join(PLANTILLA, ...rel.split('/')), 'utf8').replace(/\r\n/g, '\n');
+// El fin de renglón de Windows no es un cambio de la persona: lo pone un editor o git al sacar el archivo.
+const sinCR = (t) => t.replace(/\r\n/g, '\n');
+const leerPlantilla = (rel) => sinCR(fs.readFileSync(path.join(PLANTILLA, ...rel.split('/')), 'utf8'));
 const SKILL_REL = 'skill/SKILL.md';
 
 // Lista de archivos de la base: [{ rel, contenido }]. La skill de la plantilla va a skill/<slug>/SKILL.md.
@@ -213,37 +218,70 @@ function archivosDeLaBase(v) {
   });
 }
 
+// Huella de las herramientas de versiones anteriores. Si la de la base es una de estas, nadie la cambió y se pone al día: el
+// candado de la 1.0 no enseñaba completo un archivo nuevo, y quien lo tiene no lo sabe.
+const HERRAMIENTAS_ANTERIORES = {
+  'herramientas/candado.ps1': ['cc8dd212f6056888d655588515f9a1ee13292ff0b8cb01a66519d87d94e0732b'],
+  'herramientas/resumen.js': ['a47f29367a7efc9a852f49c9a27ce5aeffdebee1b3aa5e221e532ddf879ba777'],
+};
+const huella = (t) => crypto.createHash('sha256').update(sinCR(t)).digest('hex');
+
 const skillInstalada = (v) => generarSkill(leerPlantilla(SKILL_REL), v);
+// La skill tal como la generaban las versiones anteriores: sirve para reconocer la que la persona nunca cambió.
+const skillsAnteriores = (v) => (fs.existsSync(ANTERIORES) ? fs.readdirSync(ANTERIORES) : [])
+  .map((a) => generarSkill(sinCR(fs.readFileSync(path.join(ANTERIORES, a), 'utf8')), v));
 
 // ---------- Escritura segura ----------
-// La guardia mira dos cosas: que el destino caiga dentro de una carpeta permitida y que, por debajo de ella,
-// ningún tramo que ya exista sea un enlace o una unión (escribir a través de uno llevaría los archivos a otro sitio).
+// La guardia mira que el destino caiga dentro de una carpeta permitida y que, por debajo de ella, ningún tramo que ya exista
+// sea un enlace o una unión (escribir a través de uno llevaría los archivos a otro sitio), ni una carpeta donde va un archivo
+// o al revés. Se pasa por todos los destinos antes de escribir el primero: así, si algo estorba, no queda nada a medias.
 function crearGuardia(permitidas) {
+  // La propia carpeta permitida, o la de más arriba que ya exista, tampoco puede ser un archivo.
+  for (const p of permitidas) {
+    let d = path.resolve(p);
+    while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+    if (fs.existsSync(d) && !fs.statSync(d).isDirectory()) throw new Detener(`${d} es un archivo y ahí va una carpeta. No toqué nada: da otra ruta, o muévelo, y repite.`);
+  }
   const reales = permitidas.map((p) => realProfundo(p));
   return (destino) => {
     const i = permitidas.findIndex((p) => dentro(destino, p));
     if (i < 0) throw new Detener(`Me negué a escribir fuera de las carpetas permitidas: ${destino}`);
+    const final = path.resolve(destino);
     let actual = path.resolve(permitidas[i]);
-    for (const parte of path.relative(actual, path.resolve(destino)).split(path.sep).filter(Boolean)) {
+    for (const parte of path.relative(actual, final).split(path.sep).filter(Boolean)) {
       actual = path.join(actual, parte);
       if (esEnlace(actual)) throw new Detener(`Me negué a escribir: ${actual} es un enlace o una unión y llevaría los archivos a otra carpeta. No toqué nada ahí.`);
+      if (!fs.existsSync(actual)) break;
+      const esCarpeta = fs.statSync(actual).isDirectory();
+      if (esCarpeta === (actual === final)) {
+        throw new Detener(`${actual} es ${esCarpeta ? 'una carpeta y ahí va un archivo' : 'un archivo y ahí va una carpeta'}. No toqué nada: muévelo o cámbiale el nombre, y repite.`);
+      }
     }
     if (!dentro(realProfundo(destino), reales[i])) throw new Detener(`Me negué a escribir: ${destino} sale de la carpeta permitida por un enlace.`);
   };
 }
 
-function escribirNuevo(destino, contenido, guardia, escritos) {
+// Todo se escribe aquí. Si se cortara a la mitad de un archivo quedaría truncado, y al repetir parecería un cambio de la
+// persona: por eso se escribe aparte, al lado, y se pasa a su lugar de un golpe.
+function escribir(destino, contenido, guardia, escritos, { nuevo = false } = {}) {
   guardia(destino);
   fs.mkdirSync(path.dirname(destino), { recursive: true });
-  fs.writeFileSync(destino, contenido, { encoding: 'utf8', flag: 'wx' }); // 'wx': falla si ya existe, nunca sobrescribe
+  // El cambio de lugar pasaría por encima de un archivo de solo lectura: si la persona lo protegió, se respeta.
+  if (!nuevo && fs.existsSync(destino)) fs.accessSync(destino, fs.constants.W_OK);
+  const temporal = `${destino}.${crypto.randomUUID()}.tmp`;
+  const f = fs.openSync(temporal, 'wx');
+  try {
+    try { fs.writeFileSync(f, contenido, 'utf8'); fs.fsyncSync(f); } finally { fs.closeSync(f); }
+    if (nuevo && fs.existsSync(destino)) throw new Detener(`${destino} apareció mientras escribía. No lo pisé.`);
+    fs.renameSync(temporal, destino);
+  } catch (e) {
+    try { fs.unlinkSync(temporal); } catch { /* si no se deja borrar, queda ahí: no estorba */ }
+    throw e;
+  }
   escritos.push(destino);
 }
 
-function escribirConfig(destino, datos, guardia, escritos) {
-  guardia(destino);
-  fs.writeFileSync(destino, JSON.stringify(datos, null, 2) + '\n', 'utf8'); // solo se usa para bt.config.json
-  escritos.push(destino);
-}
+const textoConfig = (datos) => JSON.stringify(datos, null, 2) + '\n';
 
 function leerConfig(ruta) {
   if (!fs.existsSync(ruta)) return null;
@@ -290,9 +328,9 @@ async function preguntar(texto, porDefecto) {
 // ---------- Skill de arranque reducida ----------
 // Una vez creada la base, la skill que trabaja es la personalizada. Si la de arranque siguiera describiéndose con los
 // mismos disparadores, Claude cargaría las dos en cada conversación y se gastarían tokens por duplicado. Por eso, al
-// terminar, su descripción queda corta y solo se activa para configurar, renombrar o mover la base.
+// terminar, su descripción queda corta y solo se activa para configurar, renombrar o mover la base, o ponerla al día.
 const SKILL_ARRANQUE = path.join(AQUI, 'SKILL.md');
-const DESCRIPCION_CORTA = 'BT (Base de Trabajo), skill de arranque: SOLO para configurar, renombrar o mover tu base. Úsala únicamente cuando el usuario diga «configura mi BT», «cambia el nombre de mi base» o «mueve mi base». El trabajo diario lo hace la skill que lleva el nombre de tu base; esta no se activa para eso.';
+const DESCRIPCION_CORTA = 'BT (Base de Trabajo), skill de arranque: SOLO para configurar, renombrar o mover tu base, o ponerla al día. Úsala únicamente cuando el usuario diga «configura mi BT», «cambia el nombre de mi base», «mueve mi base» o «actualiza mi base». El trabajo diario lo hace la skill que lleva el nombre de tu base.';
 
 // Cambia solo la línea description del encabezado de la skill de arranque. Devuelve 'reducida', 'ya-estaba' o 'no-pude'.
 function reducirArranque(guardia, escritos, simular) {
@@ -305,15 +343,13 @@ function reducirArranque(guardia, escritos, simular) {
     const cabecera = m[2].replace(/^description:.*$/m, () => nueva);
     if (cabecera === m[2]) return 'ya-estaba';
     if (simular) return 'reducida';
-    guardia(SKILL_ARRANQUE);
-    fs.writeFileSync(SKILL_ARRANQUE, texto.replace(m[0], () => m[1] + cabecera + m[3]), 'utf8');
-    escritos.push(SKILL_ARRANQUE);
+    escribir(SKILL_ARRANQUE, texto.replace(m[0], () => m[1] + cabecera + m[3]), guardia, escritos);
     return 'reducida';
   } catch { return 'no-pude'; }
 }
 
 function avisoArranque(estado) {
-  if (estado === 'reducida') decir('Dejé la skill de arranque (bt) con una descripción corta: ahora solo se activa para configurar, renombrar o mover tu base, así no se carga dos veces.');
+  if (estado === 'reducida') decir('Dejé la skill de arranque (bt) con una descripción corta: ahora solo se activa para configurar, renombrar o mover tu base, o ponerla al día. Así no se carga dos veces.');
   else if (estado === 'no-pude') decir('Aviso: no pude acortar la descripción de la skill de arranque (bt). Puedes intentarlo con --reducir; mientras tanto se cargará además de la tuya.');
 }
 
@@ -355,7 +391,8 @@ async function primeraVez(opc) {
     if (contenido.length > 0) {
       const esBase = fs.existsSync(path.join(base, 'bt.config.json'));
       throw new Detener(`La carpeta ${base} ya existe y no está vacía${esBase ? ' (parece una base ya creada)' : ''}. No escribo nada en ella para no pisar tu conocimiento.\n`
-        + 'Elige una carpeta nueva o vacía. Si ya tienes la base y solo quieres cambiarle el nombre, usa --renombrar.');
+        + 'Elige una carpeta nueva o vacía. Si quedó de un intento que falló a la mitad, bórrala tú y repite.\n'
+        + 'Si es una base que ya usas y quieres cambiarle el nombre, usa --renombrar con el setup que la creó.');
     }
   }
   const destinoSkill = path.join(skills, slug, 'SKILL.md');
@@ -388,7 +425,7 @@ async function primeraVez(opc) {
     decir(`  ${path.join(base, 'bt.config.json')}`);
     decir(`  ${destinoSkill}`);
     decir(`  ${CONFIG_AQUI}`);
-    decir(`  ${SKILL_ARRANQUE}   (solo se acorta su descripción: queda para configurar, renombrar o mover la base)`);
+    decir(`  ${SKILL_ARRANQUE}   (solo se acorta su descripción: queda para configurar, renombrar o mover la base, o ponerla al día)`);
     return;
   }
   if (interactivo && !opc.si) {
@@ -399,11 +436,10 @@ async function primeraVez(opc) {
 
   const escritos = [];
   try {
-    fs.mkdirSync(base, { recursive: true });
-    for (const a of archivos) escribirNuevo(path.join(base, ...a.rel.split('/')), a.contenido, guardia, escritos);
-    escribirConfig(path.join(base, 'bt.config.json'), config, guardia, escritos);
-    escribirNuevo(destinoSkill, skillInstalada(v), guardia, escritos);
-    escribirConfig(CONFIG_AQUI, config, guardia, escritos);
+    for (const a of archivos) escribir(path.join(base, ...a.rel.split('/')), a.contenido, guardia, escritos, { nuevo: true });
+    escribir(path.join(base, 'bt.config.json'), textoConfig(config), guardia, escritos, { nuevo: true });
+    escribir(destinoSkill, skillInstalada(v), guardia, escritos, { nuevo: true });
+    escribir(CONFIG_AQUI, textoConfig(config), guardia, escritos, { nuevo: true });
   } catch (e) {
     decir('');
     decir('Algo falló a la mitad. Esto es lo que ya había escrito (no borré nada):');
@@ -423,7 +459,7 @@ async function primeraVez(opc) {
   decir(`  2. Desde ahora la invocas por su nombre: di «usa ${nombre}» o menciona ${nombre} al empezar o retomar un proyecto (la skill se llama «${slug}»).`);
   if (quedaGit) decir('  3. Tu carpeta ya está dentro de un repositorio git: no hice nada con git.');
   else decir(`  3. Si quieres historial de cambios (recomendado), corre «git init» dentro de ${base}. Yo no lo hago por ti.`);
-  decir('  4. Solo en Windows y es opcional: herramientas/candado.ps1 protege las reglas con permisos. Lo corre únicamente el piloto, desde una terminal de administrador.');
+  decir('  4. Solo en Windows y es opcional: herramientas/candado.ps1 protege las reglas con permisos. Lo corre únicamente el piloto, como administrador (arriba de herramientas/candado.ps1 dice cómo).');
 }
 
 // ---------- Renombrar ----------
@@ -454,10 +490,76 @@ function actualizarLineas(textoActual, mapa) {
   return { texto: salidaTxt, n };
 }
 
-function nombreDeRespaldo(ruta) {
+// El primer nombre libre para dejar algo al lado de un archivo. Si ya hay uno con ese mismo contenido, ese sirve.
+function nombreAlLado(ruta, sufijo, guardia, contenido) {
   for (let i = 1; ; i++) {
-    const r = `${ruta}.antes-de-renombrar${i === 1 ? '' : '-' + i}`;
-    if (!fs.existsSync(r)) return r;
+    const r = `${ruta}.${sufijo}${i === 1 ? '' : '-' + i}`;
+    guardia(r);
+    if (!fs.existsSync(r) || sinCR(fs.readFileSync(r, 'utf8')) === contenido) return r;
+  }
+}
+
+// La base debe existir y ser LA MISMA que guarda este setup: si no, se tocaría otra (la de otra persona o una segunda propia).
+function comprobarBase(cfg, base) {
+  if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) {
+    throw new Detener(`No encuentro la carpeta de la base (${base}). Si la moviste, corre --renombrar y dime dónde está con --carpeta.\n${AYUDA_SIN_BASE(CONFIG_AQUI)}`);
+  }
+  const cfgBase = leerConfig(path.join(base, 'bt.config.json'));
+  if (!cfgBase) throw new Detener(`En ${base} no hay bt.config.json: no parece una base creada con este setup. No toqué nada.\n${AYUDA_SIN_BASE(CONFIG_AQUI)}`);
+  const esLaMisma = cfg.id && cfgBase.id ? cfg.id === cfgBase.id
+    : cfg.nombre === cfgBase.nombre && cfg.slug === cfgBase.slug && cfg.creada === cfgBase.creada;
+  if (!esLaMisma) {
+    throw new Detener(`La carpeta ${base} es otra base distinta de la que guarda este setup («${cfg.nombre}»): no la toco.\n`
+      + 'Para cambiar esa otra base, usa el setup que se creó con ella.');
+  }
+  return cfgBase;
+}
+
+// La skill va a dos lugares: su fuente en la base y la instalada. Si lo que hay es lo que generó un setup, se actualiza.
+// Si tiene cambios propios, no se pisa: la versión nueva queda al lado con la terminación .nuevo.
+function planDeSkill(base, skills, viejo, nuevo, guardia) {
+  const contenido = skillInstalada(nuevo);
+  const nuestras = [contenido, skillInstalada(viejo), ...skillsAnteriores(viejo)];
+  const avisos = [];
+  const plan = [
+    { ruta: path.join(base, 'skill', nuevo.SLUG, 'SKILL.md'), etiqueta: 'fuente de la skill en la base' },
+    { ruta: path.join(skills, nuevo.SLUG, 'SKILL.md'), etiqueta: 'skill instalada' },
+  ].map(({ ruta, etiqueta }) => {
+    let destino = ruta;
+    guardia(ruta);
+    if (fs.existsSync(ruta) && !nuestras.includes(sinCR(fs.readFileSync(ruta, 'utf8')))) {
+      destino = nombreAlLado(ruta, 'nuevo', guardia, contenido);
+      avisos.push(`  Aviso: ${etiqueta} tiene cambios tuyos (${ruta}); no la piso. La versión nueva queda en ${destino}.\n`
+        + '    Pídele a Claude que pase tus cambios a la nueva; mientras tanto sigues usando la de antes.');
+    }
+    return { ruta: destino, contenido, nuevo: !fs.existsSync(destino), nota: `${etiqueta}: ${destino}` };
+  });
+  if (!fs.existsSync(path.join(skills, viejo.SLUG, 'SKILL.md'))) avisos.unshift(`  No encontré tu skill «${viejo.SLUG}» en ${skills}; la agrego ahí. Si usas otra carpeta de skills, detente y repite con --skills.`);
+  return { plan, avisos };
+}
+
+// Qué decir cuando algo no se dejó escribir. El candado de la 1.0 cierra también la skill instalada y su Abrir solo abre la base:
+// quien lo tiene llega hasta el último paso y ahí se detiene, aunque haya abierto el candado como se le pidió.
+function avisoDeCandado(e, ruta, base, skills) {
+  if (!['EPERM', 'EACCES'].includes(e.code)) return;
+  if (!dentro(ruta, skills) || dentro(ruta, AQUI)) {
+    decir('Si tu base tiene puesto el candado, ábrelo tú como administrador (arriba de herramientas/candado.ps1 dice cómo), repite esto y vuelve a cerrarlo.');
+    return;
+  }
+  const candado = path.join(base, 'herramientas', 'candado.ps1');
+  decir(`Lo que va en tu base ya quedó. Solo faltó tu skill instalada (${ruta}), que no se deja escribir.`);
+  decir('Si pusiste el candado (solo Windows), es por eso: el de la 1.0 también la cierra, pero no la abre.');
+  if (fs.existsSync(candado) && huella(fs.readFileSync(candado, 'utf8')) === huella(leerPlantilla('herramientas/candado.ps1'))) {
+    decir('El candado nuevo, que sí la abre, ya está en tu base. Sigue estos pasos:');
+    decir(`  1. Corre otra vez Abrir, ahora con él, como administrador (arriba de ${candado} dice cómo).`);
+    decir('  2. Repite este mismo comando.');
+    decir('  3. Al final, corre Cerrar.');
+  } else {
+    decir('El candado de tu base no es el de esta versión. Si no lo has cambiado, corre --actualizar: pone el nuevo y dice cómo seguir.');
+    decir(`Si lo cambiaste tú, no lo piso. El nuevo está en ${path.join(PLANTILLA, 'herramientas', 'candado.ps1')}:`);
+    decir('  1. Pídele a Claude que pase tus cambios a una copia de ese, y ponla en tu base en lugar del tuyo.');
+    decir('  2. Corre Abrir con él, como administrador, y repite este mismo comando.');
+    decir('  3. Al final, corre Cerrar.');
   }
 }
 
@@ -483,18 +585,7 @@ async function renombrar(opc) {
   const skills = opc.skills !== undefined ? normalizarRuta(opc.skills, 'La carpeta de skills', true) : path.join(os.homedir(), '.claude', 'skills');
   if (dentro(base, skills) || dentro(skills, base)) throw new Detener('La carpeta de la base y la de skills no pueden estar una dentro de la otra.');
 
-  if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) {
-    throw new Detener(`No encuentro la carpeta de la base (${base}). Si la moviste, dime dónde está con --carpeta.\n${AYUDA_SIN_BASE(CONFIG_AQUI)}`);
-  }
-  const cfgBase = leerConfig(path.join(base, 'bt.config.json'));
-  if (!cfgBase) throw new Detener(`En ${base} no hay bt.config.json: no parece una base creada con este setup. No toqué nada.\n${AYUDA_SIN_BASE(CONFIG_AQUI)}`);
-  // Debe ser LA MISMA base: si no, se pisaría la configuración de otra (la de otra persona o una segunda base propia).
-  const esLaMisma = cfg.id && cfgBase.id ? cfg.id === cfgBase.id
-    : cfg.nombre === cfgBase.nombre && cfg.slug === cfgBase.slug && cfg.creada === cfgBase.creada;
-  if (!esLaMisma) {
-    throw new Detener(`La carpeta ${base} es otra base distinta de la que guarda este setup («${cfg.nombre}»): no la toco.\n`
-      + 'Para renombrar esa otra base, usa el setup que se creó con ella.');
-  }
+  const cfgBase = comprobarBase(cfg, base);
 
   const viejo = { NOMBRE: cfg.nombre, SLUG: cfg.slug, RUTA: baseVieja };
   const nuevo = { NOMBRE: nombre, SLUG: slug, RUTA: base };
@@ -511,45 +602,27 @@ async function renombrar(opc) {
 
   // Archivos de texto de la base que llevan el nombre (los que la plantilla escribió con marcadores): se actualizan
   // solo las líneas que siguen siendo las originales, y antes se guarda una copia al lado.
+  const guardia = crearGuardia([base, AQUI, skills]);
   const plan = [];
   for (const rel of listarPlantilla().filter((r) => r !== SKILL_REL)) {
     const plantilla = leerPlantilla(rel);
     if (!new RegExp(MARCADOR.source).test(plantilla)) continue;
     const ruta = path.join(base, ...rel.split('/'));
+    guardia(ruta);
     if (!fs.existsSync(ruta)) { decir(`  Aviso: no encuentro ${rel} en la base; no lo actualizo.`); continue; }
     const { texto, n } = actualizarLineas(fs.readFileSync(ruta, 'utf8'), mapaDeLineas(plantilla, viejo, nuevo));
     if (n > 0) {
-      const respaldo = nombreDeRespaldo(ruta);
+      const respaldo = nombreAlLado(ruta, 'antes-de-renombrar', guardia);
       plan.push({ ruta, contenido: texto, respaldo, nota: `${rel}: ${n} línea(s) con el nombre actualizadas (copia: ${path.basename(respaldo)})` });
     }
   }
 
-  const generadoViejo = skillInstalada(viejo);
-  const generadoNuevo = skillInstalada(nuevo);
-  const destinosSkill = [
-    { ruta: path.join(base, 'skill', slug, 'SKILL.md'), etiqueta: 'fuente de la skill en la base' },
-    { ruta: path.join(skills, slug, 'SKILL.md'), etiqueta: 'skill instalada' },
-  ];
-  const avisos = [];
-  for (const d of destinosSkill) {
-    // Si el archivo existe y es exactamente la skill que generó este setup (o ya es la nueva), se actualiza.
-    // Si tiene cambios propios, no se pisa: la versión nueva queda al lado con la terminación .nuevo.
-    let destino = d.ruta;
-    if (fs.existsSync(d.ruta)) {
-      const actual = fs.readFileSync(d.ruta, 'utf8');
-      if (![generadoViejo, generadoNuevo].includes(actual)) {
-        destino = `${d.ruta}.nuevo`;
-        avisos.push(`  Aviso: ${d.etiqueta} tiene cambios tuyos (${d.ruta}); no la pisé. La versión nueva queda en ${destino}.`);
-      }
-    }
-    plan.push({ ruta: destino, contenido: generadoNuevo, nota: `${d.etiqueta}: ${destino}` });
-  }
-  const textoConfig = JSON.stringify(configNueva, null, 2) + '\n';
-  plan.push({ ruta: path.join(base, 'bt.config.json'), contenido: textoConfig, nota: 'bt.config.json de la base' });
-  plan.push({ ruta: CONFIG_AQUI, contenido: textoConfig, nota: 'bt.config.json junto al setup' });
+  const { plan: deSkill, avisos } = planDeSkill(base, skills, viejo, nuevo, guardia);
+  plan.push(...deSkill);
+  plan.push({ ruta: path.join(base, 'bt.config.json'), contenido: textoConfig(configNueva), nota: 'bt.config.json de la base' });
+  plan.push({ ruta: CONFIG_AQUI, contenido: textoConfig(configNueva), nota: 'bt.config.json junto al setup' });
 
-  const guardia = crearGuardia([base, AQUI, skills]);
-  for (const p of plan) { guardia(p.ruta); if (p.respaldo) guardia(p.respaldo); }
+  for (const p of plan) guardia(p.ruta);
 
   decir('  Esto es lo que escribiría:');
   for (const p of plan) decir(`    ${p.nota}`);
@@ -563,17 +636,19 @@ async function renombrar(opc) {
   }
   try { fs.accessSync(AQUI, fs.constants.W_OK); } catch { throw new Detener(`No puedo escribir en ${AQUI}. No cambié nada.`); }
 
+  vaciar(); // los avisos se ven antes de escribir, no después
   const escritos = [];
+  let va;
   try {
     for (const p of plan) {
-      fs.mkdirSync(path.dirname(p.ruta), { recursive: true });
-      if (p.respaldo) { fs.copyFileSync(p.ruta, p.respaldo, fs.constants.COPYFILE_EXCL); escritos.push(p.respaldo); }
-      fs.writeFileSync(p.ruta, p.contenido, 'utf8');
-      escritos.push(p.ruta);
+      va = p.ruta;
+      if (p.respaldo) escribir(p.respaldo, fs.readFileSync(p.ruta), guardia, escritos, { nuevo: true });
+      escribir(p.ruta, p.contenido, guardia, escritos, p);
     }
   } catch (e) {
     decir('Algo falló a la mitad. Esto es lo que ya había escrito (no borré nada):');
     for (const f of escritos) decir(`  ${f}`);
+    avisoDeCandado(e, va, base, skills);
     throw e instanceof Detener ? e : new Detener(`Error al escribir: ${e.message}`);
   }
   const arranque = reducirArranque(guardia, escritos, false);
@@ -595,6 +670,83 @@ async function renombrar(opc) {
   decir(`Desde ahora invoca tu base por su nombre: «${nombre}». Empieza una conversación nueva en Claude Code para que vea el cambio.`);
 }
 
+// ---------- Actualizar ----------
+// Para una base hecha con una versión anterior. Agrega lo que falta; lo que ya existe solo se compara.
+async function actualizar(opc) {
+  if (['nombre', 'carpeta', 'slug', 'renombrar'].some((k) => opc[k] !== undefined)) {
+    throw new Detener('--actualizar no lleva nombre, carpeta ni --renombrar: usa los que ya tiene tu base. Para cambiarlos, corre --renombrar aparte.');
+  }
+  const cfg = leerConfig(CONFIG_AQUI);
+  if (!cfg) throw new Detener(`No hay bt.config.json junto a este setup (${CONFIG_AQUI}): todavía no creaste una base aquí. Corre el setup sin --actualizar.`);
+  const base = normalizarRuta(cfg.ruta, 'La carpeta guardada en bt.config.json');
+  const skills = opc.skills !== undefined ? normalizarRuta(opc.skills, 'La carpeta de skills', true) : path.join(os.homedir(), '.claude', 'skills');
+  if (dentro(base, skills) || dentro(skills, base)) throw new Detener('La carpeta de la base y la de skills no pueden estar una dentro de la otra.');
+  const cfgBase = comprobarBase(cfg, base);
+  const v = { NOMBRE: validarNombre(cfg.nombre), SLUG: validarSlug(cfg.slug, true), RUTA: base };
+
+  const guardia = crearGuardia([base, AQUI, skills]);
+  const faltan = [];
+  const herramientas = [];
+  const conTextoNuevo = [];
+  for (const a of archivosDeLaBase(v)) {
+    if (a.rel === `skill/${v.SLUG}/SKILL.md`) continue;
+    const ruta = path.join(base, ...a.rel.split('/'));
+    guardia(ruta);
+    if (!fs.existsSync(ruta)) { faltan.push({ ruta, contenido: a.contenido, nuevo: true, nota: a.rel }); continue; }
+    const tuyo = fs.readFileSync(ruta, 'utf8');
+    if (HERRAMIENTAS_ANTERIORES[a.rel]?.includes(huella(tuyo))) { herramientas.push({ ruta, contenido: a.contenido, nota: `${a.rel}: la tuya es de una versión anterior y no la cambiaste` }); continue; }
+    const tuyos = new Set(tuyo.split('\n').map((l) => l.trim()));
+    const n = a.contenido.split('\n').filter((l) => !tuyos.has(l.trim()) && l.trim()).length;
+    if (n) conTextoNuevo.push(`${a.rel}: ${n}`);
+  }
+  const { plan, avisos } = planDeSkill(base, skills, v, v, guardia);
+  // La versión va al final: si algo falla antes, sigue diciendo la de antes.
+  const configs = [[path.join(base, 'bt.config.json'), cfgBase, 'bt.config.json de la base'], [CONFIG_AQUI, cfg, 'bt.config.json junto al setup']]
+    .filter(([, c]) => c.version !== VERSION)
+    .map(([ruta, c, nota]) => ({ ruta, contenido: textoConfig({ ...c, version: VERSION }), nota: `${nota}: la versión, ${c.version || 'sin número'} -> ${VERSION}` }));
+  const alDia = [...herramientas, ...plan.filter((p) => !fs.existsSync(p.ruta) || sinCR(fs.readFileSync(p.ruta, 'utf8')) !== p.contenido), ...configs];
+  for (const p of alDia) guardia(p.ruta);
+
+  decir(`${opc.simular ? '[simular] ' : ''}Tu base «${cfg.nombre}» (${base}), con la plantilla ${VERSION}:`);
+  if (faltan.length + alDia.length === 0) decir('  No le falta ningún archivo, y su skill, sus herramientas y su versión están al día.');
+  else for (const p of [...faltan, ...alDia]) decir(`  ${faltan.includes(p) ? 'agrego' : 'escribo'} ${p.nota}`);
+  for (const a of avisos) decir(a);
+  if (conTextoNuevo.length) {
+    decir('');
+    decir('Estos archivos tuyos no los toco. La plantilla trae renglones que ellos no tienen (el número dice cuántos):');
+    for (const c of conTextoNuevo) decir(`  ${c}`);
+    decir(`Compáralos con los de ${PLANTILLA} y pasa lo que te sirva. Algunos pueden ser renglones que tú cambiaste o quitaste.`);
+    if (conTextoNuevo.some((c) => c.startsWith('herramientas/candado.ps1:'))) {
+      decir('Empieza por herramientas/candado.ps1: el nuevo corrige fallas de seguridad del de la 1.0, que no enseñaba completo un archivo nuevo.');
+    }
+  }
+  decir('');
+  if (opc.simular) {
+    if (reducirArranque(guardia, [], true) === 'reducida') decir('También acortaría la descripción de la skill de arranque (bt).');
+    decir('[simular] No escribí nada.');
+    return;
+  }
+  if (faltan.length + alDia.length && hayTerminal() && !opc.si) {
+    vaciar();
+    const r = (await preguntar('¿Lo aplico? (s/n)', 'n')).toLowerCase();
+    if (!['s', 'si', 'sí', 'y', 'yes'].includes(r)) throw new Detener('Entendido: no cambié nada.', 0);
+  }
+
+  vaciar(); // los avisos se ven antes de escribir, no después
+  const escritos = [];
+  let va;
+  try {
+    for (const p of [...faltan, ...alDia]) { va = p.ruta; escribir(p.ruta, p.contenido, guardia, escritos, p); }
+  } catch (e) {
+    decir('Algo falló a la mitad. Esto es lo que ya había escrito (no borré nada):');
+    for (const f of escritos) decir(`  ${f}`);
+    avisoDeCandado(e, va, base, skills);
+    throw e instanceof Detener ? e : new Detener(`Error al escribir: ${e.message}`);
+  }
+  avisoArranque(reducirArranque(guardia, escritos, false));
+  decir(escritos.length ? `Listo. Escribí ${escritos.length} archivos. Empieza una conversación nueva en Claude Code para que vea el cambio.` : 'Listo: no había nada que escribir.');
+}
+
 async function soloReducir(opc) {
   if (!leerConfig(CONFIG_AQUI)) throw new Detener('Todavía no creaste una base junto a este setup, así que no hay nada que reducir: la skill de arranque necesita su descripción larga para que te encuentre. Corre el setup sin --reducir.');
   const escritos = [];
@@ -612,7 +764,7 @@ async function principal() {
   const opc = leerArgumentos(process.argv.slice(2));
   if (opc.ayuda) { decir(AYUDA); return; }
   if (opc.reducir) { await soloReducir(opc); return; }
-  if (opc.renombrar) await renombrar(opc); else await primeraVez(opc);
+  if (opc.actualizar) await actualizar(opc); else if (opc.renombrar) await renombrar(opc); else await primeraVez(opc);
 }
 
 try {

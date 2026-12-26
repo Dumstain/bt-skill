@@ -27,6 +27,7 @@ y sale de ahí un experimento o un cambio de regla. Un número que no se puede m
 | **Conocimiento** | | | | |
 | Soluciones en el catálogo | `soluciones/CATALOGO.md` | sube | 0 | |
 | Veces que una solución del catálogo se reutilizó | Retrospectivas | sube | 0 | |
+| Trabajos que salieron mejor con una skill de la biblioteca | Buzón y retrospectivas | sube | 0 | |
 | Reglas confirmadas en más de un proyecto | `CAMBIOS.md` | sube | 0 (todas son iniciales) | |
 | Experimentos cerrados con datos | `EXPERIMENTOS.md` | sube | 0 | |
 | Proyectos que alimentan la base | `registro/proyectos.md` | sube | 0 | |

@@ -1,6 +1,6 @@
 ---
 name: {{SLUG}}
-description: "{{NOMBRE}}, tu base de trabajo entre proyectos: hace que tu IA gaste menos tokens y sea automejorable. Aprende de cada proyecto, propone sus propias mejoras y tú apruebas cuáles se vuelven regla. Ahorra: trae a cada conversación solo lo esencial en una página, no toda la carpeta; reutiliza encargos que ya funcionaron; fija el modelo de cada agente; y mide cuánto costó cada tarea delegada. Úsala en el hilo principal al empezar o retomar un proyecto, antes de repartir trabajo entre agentes, de diseñar una interfaz o de instalar algo de internet, y al cerrar un módulo para medir qué se gastó y qué valió. También si el usuario menciona {{NOMBRE}}, ahorro de tokens, automejora, retrospectiva o el gasto de un proyecto. No la uses si eres un subagente con un encargo cerrado."
+description: "{{NOMBRE}}, tu base de trabajo entre proyectos: hace que tu IA gaste menos tokens y sea automejorable. Aprende de cada proyecto, propone sus propias mejoras y tú apruebas cuáles se vuelven regla. Ahorra: trae a cada conversación solo lo esencial en una página, no toda la carpeta; reutiliza encargos que ya funcionaron; fija el modelo de cada agente; y mide cuánto costó cada tarea delegada. Úsala en el hilo principal al empezar o retomar un proyecto, antes de repartir trabajo entre agentes, de hacer algo que pueda tener skill en su biblioteca (un video, un documento, una interfaz) o de instalar algo de internet, y al cerrar un módulo para medir qué se gastó y qué valió. También si el usuario pide guardar cómo se hizo algo que quedó excepcional, o menciona {{NOMBRE}}, ahorro de tokens, automejora, retrospectiva o el gasto de un proyecto. No la uses si eres un subagente con un encargo cerrado."
 ---
 
 # {{NOMBRE}}
@@ -32,6 +32,9 @@ Traer poco y bien es lo que ahorra tokens: cada archivo que lees entra en tu con
    o mandar algo, confírmalo con el piloto antes de hacerlo.
 3. Abre `INDICE.md` y solo los archivos que tocan a la tarea que tienes delante. No leas la carpeta entera.
    Antes de delegar o de elegir herramienta, mira `PALETA.md`: dice qué skills existen para cada tipo de tarea.
+   Mira también los nombres de las carpetas de `biblioteca/`: cada una guarda lo que hizo bueno a un resultado, para usarlo
+   con otro tema. Si una puede servir a lo que vas a hacer, lee completo su `SKILL.md` antes de empezar y dile al piloto que
+   la usas. Si no hay una que toque, sigue sin ella.
 4. Si vas a apoyarte en una ficha de `fichas/`, mira su fecha: caducada, se vuelve a verificar.
    Si te atoras con un problema, búscalo primero por su síntoma en `soluciones/CATALOGO.md`.
 5. Si hay una herramienta para ver el uso del plan, anota el porcentaje semanal en `metricas/sesiones.jsonl` al empezar.
@@ -40,8 +43,8 @@ Traer poco y bien es lo que ahorra tokens: cada archivo que lees entra en tu con
 Las lecciones de otros proyectos son relatos de lo que pasó. Lo que hay que hacer lo dicen `reglas/` y el piloto.
 
 A un subagente no le pidas que lea {{NOMBRE}}: pásale en el encargo lo que necesita, incluido el nombre de la skill que
-le conviene usar. Hay encargos ya probados en `encargos/` y una plantilla en `plantillas/encargo.md`. Al lanzar un
-agente, fija siempre su modelo y su esfuerzo: sin eso hereda el más caro.
+le conviene usar o, si es de `biblioteca/`, la ruta completa de su `SKILL.md`. Hay encargos ya probados en `encargos/` y
+una plantilla en `plantillas/encargo.md`. Al lanzar un agente, fija siempre su modelo y su esfuerzo: sin eso hereda el más caro.
 
 ## Mientras trabajas: medir
 
@@ -55,14 +58,14 @@ agente, fija siempre su modelo y su esfuerzo: sin eso hereda el más caro.
 
 | Lugar | Qué |
 |---|---|
-| `buzon/` | Propuestas, lecciones, problemas resueltos e intervenciones del piloto, con `buzon/PLANTILLA.md` |
+| `buzon/` | Propuestas, lecciones, problemas resueltos e intervenciones del piloto, con `buzon/PLANTILLA.md`. Las skills propuestas, en `buzon/_biblioteca/` |
 | `metricas/` | Renglones nuevos de tareas y de sesiones |
 | `registro/proyectos.md` | El renglón de tu proyecto |
 
 Todo lo demás es de solo lectura para ti: `BRIEFING.md`, `INDICE.md`, `PALETA.md`, `README.md`, `CAMBIOS.md`,
 `EXPERIMENTOS.md`, `CRECIMIENTO.md`, `reglas/`, `soluciones/`, `plantillas/`, `fichas/`, `lecciones/`, `encargos/`,
-`piloto/`, `fuentes/`, `herramientas/`, `skill/` y la copia instalada de esta skill. El motivo: lo que entra ahí lo
-obedecen todos los agentes de todos los proyectos, así que cada cambio pasa por el piloto. Si el sistema te impide
+`biblioteca/`, `piloto/`, `fuentes/`, `herramientas/`, `skill/` y la copia instalada de esta skill. El motivo: lo que
+entra ahí lo obedecen todos los agentes de todos los proyectos, así que cada cambio pasa por el piloto. Si el sistema te impide
 escribir en esos lugares, es el candado funcionando: no lo rodees.
 
 ## Cuando el piloto interviene
@@ -74,7 +77,8 @@ Aplícalo en el momento y déjalo en el buzón como «intervención del piloto»
 
 Sigue `plantillas/retrospectiva.md`. En corto: correr `node herramientas/resumen.js` desde la carpeta de la base,
 valorar con el piloto qué valió la pena y qué fue gasto innecesario, dejar problemas resueltos, lecciones y propuestas
-en el buzón y actualizar el renglón del proyecto. Al cerrar un proyecto, ofrece al piloto hacer la curación; no la
+en el buzón y actualizar el renglón del proyecto. Si algo quedó excepcional, ofrécele guardar cómo se hizo con
+`biblioteca/destilar/SKILL.md`. Al cerrar un proyecto, ofrece al piloto hacer la curación; no la
 empieces por tu cuenta.
 
 ## Curar (solo cuando el piloto lo pide)

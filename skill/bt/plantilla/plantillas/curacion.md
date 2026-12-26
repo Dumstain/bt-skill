@@ -20,6 +20,7 @@ su versión anterior y enséñale al piloto cualquier cambio en un renglón que 
 | **Dato para una ficha** | Solo si tú mismo lo vuelves a verificar en el sitio del fabricante. Le enseñas al piloto el enlace y la fecha |
 | **Intervención del piloto** | Pasa a `piloto/preferencias.md` con sus palabras, si él confirma que es una preferencia permanente |
 | **Encargo que funcionó, skill que ayudó** | Pasa a `encargos/` o a `PALETA.md` con su resultado medido |
+| **Skill para la biblioteca** (`buzon/_biblioteca/`) | El piloto la lee completa, con sus recursos. Pasa a `biblioteca/` si cumple los límites de `biblioteca/LEEME.md` y si, con otro tema, quien la usó hizo algo mejor o con menos vueltas que quien no la tenía. Sin esa prueba, se queda en el buzón |
 
 ## 3. Dos filtros de seguridad
 
@@ -39,6 +40,8 @@ salida) o si tú lo verificas en la fuente oficial. Es lo normal en un problema 
 - Cierra los experimentos que ya tienen datos suficientes; lo que confirmen pasa a regla, lo que desmientan se retira.
 - Agrega una columna con la fecha a `CRECIMIENTO.md` con `node herramientas/resumen.js` y lo que diga el piloto.
   Un indicador que empeoró pide un experimento o un cambio de regla.
+- Junta lo que dice el buzón de cada skill de `biblioteca/` y anótalo en `CAMBIOS.md`: lo que quedó mejor entra en su versión
+  siguiente, dos «peor» seguidos piden revisarla y la que nadie usó en tres meses se retira.
 
 ## 5. Aprobar y aplicar
 
@@ -46,7 +49,8 @@ salida) o si tú lo verificas en la fuente oficial. Es lo normal en un problema 
    conversación. Se aplica exactamente lo aprobado, ni una palabra más.
 2. Si el candado de archivos está puesto (solo Windows), deja los archivos finales en `buzon/_curacion/<fecha>/` con la
    misma estructura de carpetas; el piloto los aplica con `herramientas/candado.ps1 -Accion Aplicar`, que vuelve a
-   enseñarle las diferencias antes de copiar.
+   enseñarle todo antes de copiar. Rechaza lo que no puede enseñar completo y dice por qué. Si no cabe todo en su
+   ventana, parte los cambios en varias carpetas y que las aplique de una en una.
 3. Actualiza `BRIEFING.md` si cambió algo esencial. No pasa de una página: si entra algo, algo sale.
 4. Compara la copia instalada de la skill con la fuente en `skill/` y avisa si difieren.
 5. Anota en `CAMBIOS.md` qué cambió y por qué. Mueve lo descartado a `buzon/descartadas/` (es el rastro; no se borra)
