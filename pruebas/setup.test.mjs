@@ -8,9 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { REPO, esImagen, guardadoEnImagen, hayListaLocal, palabrasPrivadas, rastros, recorrerRepo, rutaRel } from './privacidad.mjs';
 
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL_BT = path.join(REPO, 'skill', 'bt');
 const RAIZ_TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'bt-pruebas-'));
 process.on('exit', () => { try { fs.rmSync(RAIZ_TEMP, { recursive: true, force: true }); } catch { /* temporal del sistema */ } });
@@ -764,8 +764,6 @@ describe('la biblioteca', { concurrency: true }, () => {
     assert.ok(texto.length <= 9000, 'tiene ' + texto.length + ' letras');
     assert.ok(lineas.length <= 150, 'tiene ' + lineas.length + ' renglones');
     assert.deepEqual(fs.readdirSync(DESTILAR).sort(), ['SKILL.md', 'recursos']);
-    const formato = leer(DESTILAR, '..', 'LEEME.md');
-    assert.doesNotMatch(texto + formato, /panel de BT/, 'aquí no viene ningún panel');
     assert.ok(fs.readdirSync(path.join(DESTILAR, 'recursos'), { withFileTypes: true }).every((e) => e.isFile()));
     for (const [, r] of texto.matchAll(/`(?:node )?(recursos\/[\w.-]+)/g)) assert.ok(fs.existsSync(path.join(DESTILAR, r)), 'no existe ' + r);
   });
@@ -1284,9 +1282,9 @@ test('toda ruta que la plantilla nombra entre comillas inversas existe en la pla
   assert.deepEqual(faltan, []);
 });
 
-test('README del repositorio: menos de 150 líneas, cita ya verificada y licencia Apache 2.0', () => {
+test('README del repositorio: menos de 170 líneas, cita ya verificada y licencia Apache 2.0', () => {
   const readme = leer(REPO, 'README.md');
-  assert.ok(readme.split('\n').length < 150, `tiene ${readme.split('\n').length} líneas`);
+  assert.ok(readme.split('\n').length < 170, `tiene ${readme.split('\n').length} líneas`);
   for (const f of recorrerRepo().filter((a) => !a.includes(path.join('pruebas', 'setup.test')))) {
     assert.ok(!fs.readFileSync(f, 'utf8').includes('[CITA POR VERIFICAR]'), `${rutaRel(f)}: no puede quedar la marca de cita sin verificar`);
   }
@@ -1311,74 +1309,44 @@ test('README del repositorio: menos de 150 líneas, cita ya verificada y licenci
 });
 
 // ---------------------------------------------------------------- privacidad
-// Este repositorio es público: ninguna palabra privada puede vivir aquí, ni partida, ni codificada, ni como huella.
-// La lista de palabras privadas está en un archivo LOCAL que no se versiona (pruebas/.privado.local.txt, una palabra o
-// frase por renglón, en .gitignore). Si no existe, esa prueba se salta. Lo que sí vive aquí son las reglas genéricas.
+// Las reglas están en privacidad.mjs. El panel necesita rutas inventadas en sus pruebas: esas las mira panel.test.mjs.
 
-const PRIVADO_LOCAL = path.join(REPO, 'pruebas', '.privado.local.txt');
-const sinAcentos = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const palabrasDe = (s) => ` ${sinAcentos(s).replace(/[^a-z0-9]+/g, ' ').trim()} `; // separadores iguales, con límites de palabra
-const compacto = (s) => sinAcentos(s).replace(/[^a-z0-9]/g, '');
-
-function recorrerRepo(dir = REPO, res = []) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (['.git', 'node_modules'].includes(e.name) || e.name === 'bt.config.json' || e.name === '.privado.local.txt') continue;
-    const abs = path.join(dir, e.name);
-    if (e.isDirectory()) recorrerRepo(abs, res);
-    else res.push(abs);
-  }
-  return res;
-}
-
-const rutaRel = (a) => path.relative(REPO, a).split(path.sep).join('/');
-const sinBinarios = (archivo) => fs.readFileSync(archivo, 'utf8');
+const sinElPanel = () => recorrerRepo().filter((a) => !rutaRel(a).startsWith('panel/'));
 
 test('privacidad: ninguna palabra de la lista local aparece en ningún archivo ni nombre del repositorio', (t) => {
-  if (!fs.existsSync(PRIVADO_LOCAL)) return t.skip('no existe pruebas/.privado.local.txt: se salta la búsqueda de palabras privadas (créalo para activarla)');
-  const lista = fs.readFileSync(PRIVADO_LOCAL, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-  assert.ok(lista.length > 0, 'la lista local está vacía');
-  const hallazgos = [];
-  const coincide = (texto, p) => palabrasDe(texto).includes(palabrasDe(p)) || (compacto(p).length >= 6 && compacto(texto).includes(compacto(p)));
+  if (!hayListaLocal) return t.skip('no existe pruebas/.privado.local.txt: se salta la búsqueda de palabras privadas (créalo para activarla)');
   const todos = recorrerRepo();
   assert.ok(todos.length > 30, 'debe haber recorrido el repositorio entero');
-  for (const archivo of todos) {
-    const rel = rutaRel(archivo);
-    lista.forEach((p, k) => { if (coincide(rel, p)) hallazgos.push(`${rel} (en el nombre): palabra n.º ${k + 1} de la lista local`); });
-    sinBinarios(archivo).split(/\r?\n/).forEach((l, i) => lista.forEach((p, k) => { if (coincide(l, p)) hallazgos.push(`${rel}:${i + 1}: palabra n.º ${k + 1} de la lista local`); }));
-  }
-  assert.deepEqual(hallazgos, []); // no se imprime la palabra: solo dónde y cuál renglón de la lista
+  assert.deepEqual(palabrasPrivadas(todos), []); // no se imprime la palabra: solo dónde y cuál renglón de la lista
 });
 
 test('privacidad: sin rutas de disco, carpetas personales, correos en ningún archivo, ni el usuario de este equipo si aquí se mantiene el repositorio', () => {
-  const GENERICAS = [
-    [/\b[A-Za-z]:[\/][^\s]/, 'ruta de disco de Windows'],
-    [/\/(?:Users|home)\/[a-z]/i, 'carpeta personal de macOS o Linux'],
-    [/\Users\[^<%$\s]/i, 'carpeta personal de Windows'],
-    [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/, 'correo'],
-    [/arxiv\.org\/(?:abs|html)\/(?!2602\.11988)/i, 'cita de otro artículo'],
-  ];
-  // El nombre de usuario solo se busca donde está la lista local: a quien baja una copia y se llama «casa» o «usuario» le saldrían
-  // fallos en palabras comunes. Las rutas personales se cuidan en todas partes, con las reglas de arriba.
-  const usuarios = !fs.existsSync(PRIVADO_LOCAL) ? [] : [...new Set([os.userInfo().username, path.basename(os.homedir())])].filter((u) => u && u.length >= 4).map(palabrasDe);
-  const hallazgos = [];
-  for (const archivo of recorrerRepo()) {
-    const rel = rutaRel(archivo);
-    const texto = sinBinarios(archivo);
-    texto.split(/\r?\n/).forEach((l, i) => {
-      for (const [re, que] of GENERICAS) if (re.test(l)) hallazgos.push(`${rel}:${i + 1}: ${que}`);
-      const n = palabrasDe(l);
-      if (usuarios.some((u) => n.includes(u))) hallazgos.push(`${rel}:${i + 1}: el nombre de usuario de este equipo`);
-    });
-    if (usuarios.some((u) => palabrasDe(rel).includes(u))) hallazgos.push(`${rel}: el nombre de usuario de este equipo (en el nombre)`);
-  }
-  assert.deepEqual(hallazgos, []);
+  assert.deepEqual(rastros(sinElPanel(), { carpetas: ['mibase'] }), []); // C:\MiBase es la carpeta de ejemplo del candado
+});
+
+test('privacidad: las reglas sí reconocen lo que buscan', () => {
+  const archivo = path.join(RAIZ_TEMP, 'rastros.txt');
+  const cuantos = (renglon, inventadas) => { fs.writeFileSync(archivo, renglon); return rastros([archivo], inventadas).length; };
+  // Partidas, para que este archivo no las traiga.
+  for (const malo of ['C:' + '\\Trabajo', 'C:' + '\\\\Trabajo\\\\x', 'c:' + '/trabajo', 'C:\\Us' + 'ers\\pepe', '/ho' + 'me/pepe', '/Us' + 'ers/pepe', 'pepe' + '@ejemplo.com']) assert.equal(cuantos(malo), 1, malo);
+  for (const bueno of ['en C:\\, donde', 'https://ejemplo.com', 'otras:\\n- a', 'C:\\Us' + 'ers\\<tu usuario>', '$env:USERPROFILE\\x', '~/.claude']) assert.equal(cuantos(bueno), 0, bueno);
+  assert.equal(cuantos('C:' + '\\Trabajo de C:\\Us' + 'ers\\pepe', { carpetas: ['trabajo'], personas: ['pepe'] }), 0);
+});
+
+test('privacidad: las imágenes no guardan nada además del dibujo', () => {
+  const imagenes = recorrerRepo().filter(esImagen);
+  assert.ok(imagenes.length > 0);
+  for (const a of imagenes) assert.deepEqual(guardadoEnImagen(a), [], rutaRel(a));
+  const conNota = path.join(RAIZ_TEMP, 'nota.png');
+  fs.writeFileSync(conNota, Buffer.concat([fs.readFileSync(imagenes[0]).subarray(0, 33), Buffer.from([0, 0, 0, 4]), Buffer.from('tEXtnota'), Buffer.alloc(4)]));
+  assert.deepEqual(guardadoEnImagen(conNota), ['tEXt']);
 });
 
 test('privacidad: ningún marcador sin sustituir fuera de la plantilla, y en la plantilla solo los tres válidos', () => {
   const hallazgos = [];
-  for (const archivo of recorrerRepo()) {
+  for (const archivo of sinElPanel().filter((a) => !esImagen(a))) {
     const rel = rutaRel(archivo);
-    const texto = sinBinarios(archivo);
+    const texto = fs.readFileSync(archivo, 'utf8');
     if (/^skill\/bt\/(?:plantilla|anteriores)\//.test(rel)) {
       for (const m of texto.matchAll(/\{\{[^}]*\}\}/g)) if (!/^\{\{(NOMBRE|SLUG|RUTA)\}\}$/.test(m[0])) hallazgos.push(`${rel}: marcador no válido ${m[0]}`);
     } else if (!rel.startsWith('pruebas/') && rel !== 'skill/bt/setup.mjs' && /\{\{[^}]*\}\}/.test(texto)) hallazgos.push(`${rel}: marcador suelto`);

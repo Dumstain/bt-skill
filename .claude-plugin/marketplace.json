@@ -1,0 +1,6 @@
+{
+  "name": "bt-skill",
+  "description": "El panel de BT, la base de trabajo para Claude Code. Solo Windows por ahora.",
+  "owner": { "name": "Dumstain" },
+  "plugins": [{ "name": "bt-panel", "source": "./panel" }]
+}

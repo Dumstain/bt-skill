@@ -39,6 +39,26 @@ música». Con eso, el video de un curso de programación empieza donde terminó
 Di «guarda cómo se hizo» cuando algo te encante. La IA sigue `destilar`, la única skill que trae la biblioteca: junta la
 evidencia, abstrae y prueba con otro tema si de verdad ayuda. Tú apruebas lo que entra. Las demás salen de tu trabajo.
 
+## El panel: tu base a la vista
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="imagenes/panel-oscuro.png">
+  <img src="imagenes/panel-claro.png" alt="Dos pantallas del panel con una base de ejemplo llamada Atlas: el inicio, con el buzón, la biblioteca, los proyectos y el gasto, y una propuesta con sus botones Aprobar, Luego y Descartar">
+</picture>
+
+Es opcional y, por ahora, solo para Windows. Vive al lado del chat de Claude Code: lees cada propuesta con calma y decides con una
+tecla, retomas un proyecto donde quedó, ves en qué se fue el gasto y buscas en lo aprendido. Lo de la imagen es un ejemplo inventado.
+
+Instala primero la skill (abajo). El panel pide además Git para instalarse, Python 3.12 o posterior para aprobar desde él (sin Python,
+apruebas en la conversación) y una base de BT 1.1 para aplicar cambios. En Claude Code, abierto en una terminal, escribe:
+
+```
+/plugin install bt-panel --marketplace Dumstain/bt-skill
+```
+
+En la aplicación de escritorio: **+** junto al cuadro de mensaje, Plugins, Add marketplace con `Dumstain/bt-skill`, y Add plugin.
+Luego escribe `/panel`. Qué hace cada pantalla, qué escribe y cómo se quita: [panel/README.md](panel/README.md).
+
 ## Instalación
 
 **Requisitos:** Claude Code y Node 18 o superior, en Windows, macOS o Linux. No se instala nada más y el setup no usa internet.
@@ -139,9 +159,9 @@ lee se envía a su proveedor; no guardes en la base secretos ni datos de otras p
 
 ## Pruebas
 
-Son dos y usan carpetas temporales: nunca tocan tu base ni tu carpeta de skills real. `node --test pruebas/setup.test.mjs`
-prueba el setup y el resumen, y busca restos privados en el repositorio (también las palabras de `pruebas/.privado.local.txt`,
-una por renglón, que git ignora). `node --test pruebas/candado.test.mjs` prueba el candado; sin Windows o sin Git, se salta.
+Usan carpetas temporales: nunca tocan tu base ni tu carpeta de skills real. `node --test pruebas/setup.test.mjs` prueba el setup y
+el resumen, y busca restos privados en el repositorio (también las palabras de `pruebas/.privado.local.txt`, una por renglón, que git
+ignora). `node --test pruebas/candado.test.mjs` prueba el candado; sin Windows o sin Git, se salta. Las del panel, en su README.
 
 ## Licencia
 

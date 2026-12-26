@@ -1,0 +1,11 @@
+{
+  "name": "bt-panel",
+  "version": "1.0.0",
+  "description": "El panel de tu base BT: decide las propuestas del buzón, retoma proyectos, mira en qué se fue el gasto, usa tu biblioteca de skills y busca en lo aprendido. Trae la llave que les recuerda a los agentes no escribir en tus reglas. Solo Windows por ahora.",
+  "author": {
+    "name": "Dumstain"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/Dumstain/bt-skill",
+  "types": "./types/index.d.ts"
+}

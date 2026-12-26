@@ -16,3 +16,6 @@ desktop.ini
 
 # Lista local de palabras privadas para la prueba de privacidad: nunca se versiona
 pruebas/.privado.local.txt
+
+panel/.claude-plugin/types/
+__pycache__/

@@ -10,7 +10,7 @@ el `SKILL.md` que sirva. Nace con una sola, `destilar`, que enseña a hacer las 
 |---|---|
 | `SKILL.md` | El procedimiento. Hasta 150 renglones y 9000 letras |
 | `recursos/` | Herramientas y plantillas listas para usar (opcional), sin otras carpetas dentro |
-| `bt.json` | Opcional: con qué `palabras` la pedirías. BT no lo lee; queda para una herramienta que quiera sugerir la skill |
+| `bt.json` | Opcional: con qué `palabras` la pedirías. Si tienes el panel de BT, cuando dices una se la recuerda a Claude |
 
 ```json
 { "version": 1, "fecha": "AAAA-MM-DD", "para": "Qué logra, en una frase", "palabras": ["video", "anuncio"], "de": ["proyecto"] }
